@@ -99,6 +99,30 @@ Por padrão, o autor é o usuário autenticado. O serviço também grava o IP e 
 
 > **Limite da imutabilidade:** o bloqueio de update/delete vale só no Eloquent (`AuditLog`). Uma query direta (`DB::table('audit_logs')->update(...)`) não é bloqueada. A imutabilidade real, por permissões do usuário do banco, fica para a T6a.
 
+## Painel administrativo (`/admin`)
+
+Filament 5, com guard próprio (`admin`) e tabela `admins`, separada dos fornecedores (`users`, guard `web`). Um login não vale no outro.
+
+**Primeiro admin** (a senha é pedida de forma interativa, nunca por argumento):
+
+```bash
+php artisan admin:create --name="Marcus Camargo" --email=marcus@agenciavisia.com.br
+```
+
+No primeiro login, o painel obriga a configurar o **MFA por app** (TOTP: Google Authenticator, Microsoft Authenticator, 1Password etc.) e mostra os **códigos de recuperação**, que devem ser guardados fora do celular. O QR code é gerado no servidor; o painel não chama nenhum serviço do Google.
+
+| Regra | Como funciona |
+| --- | --- |
+| Senha | `Password::defaults()`: mínimo de 12 caracteres, com letras maiúsculas e minúsculas, números e símbolos; em produção também recusa senhas vazadas (Have I Been Pwned). |
+| Tentativas | 5 senhas erradas por minuto por e-mail + IP; depois disso o login fica bloqueado até o minuto passar. O código de MFA tem limite próprio por usuário. |
+| Esqueci a senha | Não existe. Outro admin usa **Redefinir senha** (as outras sessões do admin caem). Se o admin perder o celular e os códigos de recuperação, outro admin usa **Redefinir MFA**. |
+| Desativar | O admin desativado não entra mais, e a sessão aberta cai no próximo request. Admins não são excluídos (a auditoria aponta para eles), e ninguém desativa a si mesmo. Para recuperar o acesso se todos ficarem sem login, use `admin:create`. |
+| Lembrar de mim | Desligado. |
+
+Ações gravadas em `audit_logs`: `admin.login`, `admin.logout`, `admin.login_failed` (com o motivo: `unknown_email`, `invalid_password` ou `inactive`), `admin.login_throttled`, `admin.session_revoked`, `admin.created`, `admin.updated`, `admin.deactivated`, `admin.reactivated`, `admin.password_reset` e `admin.mfa_reset`. Senhas e segredos nunca entram nos metadados.
+
+Os assets do Filament (`public/css/filament`, `public/js/filament`, `public/fonts/filament`) não vão para o repositório: o `composer install` os publica (`php artisan filament:upgrade` no `post-autoload-dump`).
+
 ## Convenções
 
 - Duas trilhas no mesmo repositório: área do fornecedor (Dev 1) e painel/infra (Dev 2). Faça PRs pequenos e use migrações com timestamp.
