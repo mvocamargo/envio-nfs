@@ -2,16 +2,27 @@
 
 namespace App\Models;
 
-// use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Carbon;
 
-#[Fillable(['name', 'email', 'password'])]
-#[Hidden(['password', 'remember_token'])]
+/**
+ * Fornecedor autenticado pelo Google Workspace.
+ *
+ * @property int $id
+ * @property string|null $google_id
+ * @property string $name
+ * @property string $email
+ * @property string|null $avatar
+ * @property Carbon|null $email_verified_at
+ * @property Carbon|null $last_login_at
+ */
+#[Fillable(['google_id', 'name', 'email', 'avatar', 'email_verified_at', 'last_login_at', 'password'])]
+#[Hidden(['google_id', 'password', 'remember_token'])]
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
@@ -26,6 +37,7 @@ class User extends Authenticatable
     {
         return [
             'email_verified_at' => 'datetime',
+            'last_login_at' => 'datetime',
             'password' => 'hashed',
         ];
     }
