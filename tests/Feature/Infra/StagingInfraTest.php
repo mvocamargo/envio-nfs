@@ -149,6 +149,44 @@ it('publica com composer sem dev, migrate --force, optimize e troca atômica do 
         ->toContain('shared/.env');
 });
 
+it('volta para a release anterior quando algo falha depois da troca do link', function () {
+    $workflow = (string) file_get_contents(base_path('.github/workflows/deploy-staging.yml'));
+
+    $guardar = strpos($workflow, 'PREVIOUS_RELEASE=');
+    $ativar = strpos($workflow, 'activate-release.sh');
+    $verificar = strpos($workflow, '/up" > /dev/null');
+    $rollback = strpos($workflow, 'name: Rollback automático');
+    $chave = strpos($workflow, 'name: Remover a chave');
+
+    // ordem: guarda a release atual, ativa, confere /up, rollback e só então remove a chave
+    expect($guardar)->toBeLessThan($ativar)
+        ->and($ativar)->toBeLessThan($verificar)
+        ->and($verificar)->toBeLessThan($rollback)
+        ->and($rollback)->toBeLessThan($chave);
+
+    $passo = substr($workflow, $rollback, $chave - $rollback);
+    expect($passo)
+        ->toContain("if: failure() && env.RELEASE != '' && env.PREVIOUS_RELEASE != ''")
+        // só age se o current já aponta para a release nova
+        ->toContain('!= "$RELEASE"')
+        ->toContain('rollback.sh\' \'$APP_DIR\' \'$PREVIOUS_RELEASE\'');
+
+    expect((string) file_get_contents(base_path('docs/infra/staging.md')))
+        ->toContain('não desfaz migrações');
+});
+
+it('lê os limites do PHP web no diagnóstico sem publicar phpinfo()', function () {
+    $script = (string) file_get_contents(base_path('scripts/infra/diagnostico-hostgator.sh'));
+
+    expect($script)
+        ->toContain('PROBE_WEBROOT')
+        ->toContain('/dev/urandom')
+        ->toContain('trap limpar EXIT')
+        ->toContain("'upload_max_filesize', 'post_max_size'")
+        ->toContain('MultiPHP INI Editor')
+        ->and(preg_match('/^\s*phpinfo\s*\(/m', $script))->toBe(0);
+});
+
 it('não guarda segredos nos arquivos de infraestrutura', function () {
     $files = [
         '.github/workflows/deploy-staging.yml',

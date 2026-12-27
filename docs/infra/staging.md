@@ -20,11 +20,14 @@ Os valores chegam pelo Paperclip Secrets. Nada disso entra no repositório.
 
 ```bash
 ssh usuario@host 'bash -s' < scripts/infra/diagnostico-hostgator.sh
-# com o banco e o teste de mod_security (depois do primeiro deploy):
-ssh usuario@host 'DB_USER=... DB_PASS=... DB_NAME=... PROBE_URL=https://nf-staging.agenciavisia.com.br bash -s' < scripts/infra/diagnostico-hostgator.sh
+# com o banco, os limites do PHP web e o teste de mod_security (depois do primeiro deploy):
+ssh usuario@host 'DB_USER=... DB_PASS=... DB_NAME=... PROBE_URL=https://nf-staging.agenciavisia.com.br PROBE_WEBROOT=~/apps/envio-nfs-staging/current/public bash -s' < scripts/infra/diagnostico-hostgator.sh
 ```
 
-O script só lê a conta. Ele mostra o PHP 8.4 e as extensões do A18, os limites de upload, `proc_open`, `mysqldump`, a versão do banco, a saída HTTPS para S3/SES, a quota de espaço e inodes e se há outros sites (ex.: WordPress) na conta. Com `PROBE_URL`, envia um PDF de 10 MB para `/up`: **405/419** significa que o pedido chegou ao Laravel, e **403/406/413** significa que o mod_security ou o servidor bloqueou antes.
+O script só lê a conta. Ele mostra o PHP 8.4 e as extensões do A18, os limites de upload do CLI, `proc_open`, `mysqldump`, a versão do banco, a saída HTTPS para S3/SES, a quota de espaço e inodes, o PHP de cada domínio (MultiPHP Manager) e se há outros sites (ex.: WordPress) na conta.
+
+- **Limites do PHP web** (`PROBE_URL` + `PROBE_WEBROOT`): o script cria no docroot um `diag-<32 hex aleatórios>.php` que devolve **só** a SAPI, a versão, os limites de upload e as extensões (nada de `phpinfo()`), lê pela URL e apaga o arquivo na hora (e no `trap` de saída). Depois compara cada valor com o `public/.user.ini`: se tudo bater, o PHP web (FPM/CGI) lê o `.user.ini`; se algum valor for **DIFERENTE**, aplique os valores no **MultiPHP INI Editor** do subdomínio.
+- **mod_security** (`PROBE_URL`): envia um PDF de 10 MB para `/up`. **403/406/413** significa bloqueio antes do PHP. **405/419 prova só que o mod_security deixou passar**: se o corpo passar do `post_max_size`, o PHP descarta o corpo e o Laravel responde 405 do mesmo jeito. Por isso o limite do PHP vem do item anterior, e o PDF de 10 MB de ponta a ponta é validado no staging (aceite).
 
 O intervalo mínimo do cron é conferido no cPanel (Cron Jobs).
 
@@ -71,6 +74,12 @@ Para publicar à mão: **Actions > Deploy staging > Run workflow**.
 
 ## 5. Rollback
 
+**Automático.** O workflow guarda a release ativa antes de ativar a nova. Se qualquer passo falhar **depois da troca do link** (ex.: `/up` sem 200), o passo `Rollback automático` roda `scripts/deploy/rollback.sh` com a release anterior, confere o `/up` e o job termina em falha (com um aviso no resumo do Actions). Se a falha foi antes da troca (rsync, `migrate`, `optimize`), o `current` continua na release anterior e o rollback não roda. No primeiro deploy não há release anterior, então não há rollback.
+
+**O rollback, automático ou manual, não desfaz migrações.** Por isso vale a regra da seção 4: migrações compatíveis com a release anterior. Se a migração da release ruim precisar sair, rode-a manualmente (abaixo).
+
+**Manual:**
+
 ```bash
 ssh staging
 bash ~/apps/envio-nfs-staging/current/scripts/deploy/rollback.sh ~/apps/envio-nfs-staging "" /opt/cpanel/ea-php84/root/usr/bin/php
@@ -94,7 +103,7 @@ O `routes/console.php` agenda `queue:work --stop-when-empty --max-time=50 --trie
 
 ## 7. Limites de upload
 
-`public/.user.ini` (vai junto com cada release): `upload_max_filesize=12M`, `post_max_size=64M`, `max_execution_time=120`, `memory_limit=256M`. Um envio tem até 5 PDFs de 10 MB. Se o PHP da conta ignorar o `.user.ini` (confira com `phpinfo()` temporário ou com o teste `PROBE_URL`), aplique os mesmos valores no **MultiPHP INI Editor** do subdomínio.
+`public/.user.ini` (vai junto com cada release): `upload_max_filesize=12M`, `post_max_size=64M`, `max_execution_time=120`, `memory_limit=256M`. Um envio tem até 5 PDFs de 10 MB. Se o PHP web ignorar o `.user.ini` (o diagnóstico com `PROBE_WEBROOT` mostra valores **DIFERENTE**), aplique os mesmos valores no **MultiPHP INI Editor** do subdomínio. Não publique `phpinfo()`.
 
 ## 8. HTTPS e HSTS
 

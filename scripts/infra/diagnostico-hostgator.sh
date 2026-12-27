@@ -9,10 +9,20 @@
 #   PROBE_URL                     URL HTTPS já servida pelo Laravel (ex.:
 #                                 https://nf-staging.agenciavisia.com.br) para
 #                                 testar o mod_security com um PDF de 10 MB
+#   PROBE_WEBROOT                 docroot do subdomínio do PROBE_URL (ex.:
+#                                 ~/apps/envio-nfs-staging/current/public) para
+#                                 ler os limites do PHP WEB (não o do CLI)
 #
-# O script só lê: não instala nada, não altera cron nem arquivos da conta
-# (o PDF de teste vai para um diretório temporário e é apagado no fim).
+# O script só lê: não instala nada, não altera cron nem arquivos da conta.
+# Exceções, ambas temporárias e apagadas no fim (trap): o PDF de teste num
+# diretório temporário e, com PROBE_WEBROOT, um arquivo diag-<aleatório>.php no
+# docroot que devolve SÓ os limites de upload e a SAPI (nada de phpinfo()).
 set -uo pipefail
+
+TMP="$(mktemp -d)"
+WEB_PROBE=""
+limpar() { rm -rf "$TMP"; if [ -n "$WEB_PROBE" ]; then rm -f "$WEB_PROBE"; fi; }
+trap limpar EXIT
 
 EXTENSOES=(bcmath ctype curl dom fileinfo intl mbstring openssl pdo_mysql sodium tokenizer xml zip)
 INIS=(upload_max_filesize post_max_size max_execution_time max_input_time memory_limit max_file_uploads disable_functions)
@@ -52,7 +62,11 @@ else
     item "proc_open no CLI: $("$PHP84" -r 'echo function_exists("proc_open") ? "sim" : "NÃO";')"
     item "exec no CLI: $("$PHP84" -r 'echo function_exists("exec") ? "sim" : "NÃO";')"
 fi
-item "web: os limites do PHP web aparecem no MultiPHP INI Editor; confira também com o PROBE_URL abaixo"
+if command -v uapi >/dev/null; then
+    item "PHP por domínio (MultiPHP Manager):"
+    uapi --output=jsonpretty LangPHP php_get_vhost_versions 2>/dev/null | grep -E '"(vhost|version|php_fpm)"' | sed 's/^ */    /'
+fi
+item "limites do PHP WEB: seção 'PHP web' abaixo (precisa de PROBE_URL + PROBE_WEBROOT) ou MultiPHP INI Editor"
 
 secao "Banco"
 item "mysql: $(command -v mysql >/dev/null && mysql --version || echo 'NÃO encontrado')"
@@ -92,13 +106,61 @@ secao "Cron"
 item "crontab atual (comandos, sem horários): $(crontab -l 2>/dev/null | grep -v '^#' | grep -c .) linha(s)"
 item "intervalo mínimo: conferir no cPanel > Cron Jobs se aceita '* * * * *' (se o mínimo for maior que 1 min, o e-mail passa para afterResponse, A18)"
 
+if [ -n "${PROBE_URL:-}" ] && [ -n "${PROBE_WEBROOT:-}" ]; then
+    secao "PHP web (limites efetivos no subdomínio)"
+    if [ -d "$PROBE_WEBROOT" ] && [ -w "$PROBE_WEBROOT" ]; then
+        NOME="diag-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n').php"
+        WEB_PROBE="$PROBE_WEBROOT/$NOME"
+        cat > "$WEB_PROBE" <<'PHP'
+<?php
+header('Content-Type: text/plain; charset=utf-8');
+header('Cache-Control: no-store');
+echo 'sapi = ', PHP_SAPI, "\n", 'versao = ', PHP_VERSION, "\n";
+echo 'user_ini.filename = ', ini_get('user_ini.filename'), "\n";
+echo 'user_ini.cache_ttl = ', ini_get('user_ini.cache_ttl'), "\n";
+foreach (['upload_max_filesize', 'post_max_size', 'max_execution_time', 'max_input_time', 'memory_limit', 'max_file_uploads'] as $k) {
+    echo $k, ' = ', ini_get($k), "\n";
+}
+foreach (['intl', 'zip', 'bcmath', 'sodium', 'fileinfo', 'pdo_mysql'] as $e) {
+    echo 'ext ', $e, ' = ', extension_loaded($e) ? 'sim' : 'NÃO', "\n";
+}
+PHP
+        chmod 644 "$WEB_PROBE"
+        if curl -fsS --max-time 20 "$PROBE_URL/$NOME" > "$TMP/web.txt" 2>&1; then
+            sed 's/^/    /' "$TMP/web.txt"
+            if [ -f "$PROBE_WEBROOT/.user.ini" ]; then
+                DIFERENTES=0
+                while IFS='=' read -r chave valor; do
+                    chave="$(echo "$chave" | tr -d ' ')"; valor="$(echo "$valor" | tr -d ' ')"
+                    web="$(grep -E "^$chave = " "$TMP/web.txt" | sed 's/^[^=]*= //')"
+                    [ -z "$web" ] && continue
+                    if [ "$web" = "$valor" ]; then
+                        item ".user.ini $chave=$valor -> web $web (ok)"
+                    else
+                        item "**.user.ini $chave=$valor -> web $web (DIFERENTE)**"; DIFERENTES=$((DIFERENTES + 1))
+                    fi
+                done < <(grep -E '^[a-z_.]+ *=' "$PROBE_WEBROOT/.user.ini")
+                if [ "$DIFERENTES" -eq 0 ]; then
+                    item "conclusão: o PHP web lê o .user.ini"
+                else
+                    item "**conclusão: o PHP web NÃO aplica o .user.ini ($DIFERENTES valor(es)); aplicar no MultiPHP INI Editor do subdomínio**"
+                fi
+            fi
+        else
+            item "**não foi possível ler o PHP web em $PROBE_URL/$NOME**: $(head -c 200 "$TMP/web.txt")"
+        fi
+        rm -f "$WEB_PROBE"; WEB_PROBE=""
+    else
+        item "**PROBE_WEBROOT não existe ou não é gravável: $PROBE_WEBROOT**"
+    fi
+fi
+
 if [ -n "${PROBE_URL:-}" ]; then
     secao "mod_security com PDF de 10 MB"
-    TMP="$(mktemp -d)"
     { printf '%%PDF-1.4\n'; head -c $((10 * 1024 * 1024)) /dev/zero | tr '\0' 'A'; printf '\n%%%%EOF\n'; } > "$TMP/teste-10mb.pdf"
     code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 120 -F "pdf=@$TMP/teste-10mb.pdf;type=application/pdf" "$PROBE_URL/up")"
-    rm -rf "$TMP"
-    item "POST de 10 MB em $PROBE_URL/up -> HTTP $code (405 ou 419 = chegou ao Laravel; 403/406/413 = bloqueado antes)"
+    item "POST de 10 MB em $PROBE_URL/up -> HTTP $code (403/406/413 = bloqueado pelo mod_security/servidor antes do PHP)"
+    item "atenção: 405/419 prova só que o mod_security deixou passar. Se o corpo passar do post_max_size, o PHP descarta o corpo e o Laravel responde 405 do mesmo jeito; o limite do PHP web está na seção 'PHP web'. O PDF de 10 MB de ponta a ponta é validado no staging."
 fi
 
 printf '\nfim do diagnóstico\n'

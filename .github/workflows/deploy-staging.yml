@@ -106,6 +106,13 @@ jobs:
           if ssh staging "test -d '$APP_DIR/current/'"; then LINK_DEST=(--link-dest="$APP_DIR/current/"); fi
           rsync -az --delete "${LINK_DEST[@]}" ./ "staging:$APP_DIR/releases/$RELEASE/"
 
+      - name: Guardar a release atual (para o rollback automático)
+        run: |
+          PREVIOUS_RELEASE="$(ssh staging "readlink '$APP_DIR/current' 2>/dev/null || true")"
+          PREVIOUS_RELEASE="${PREVIOUS_RELEASE##*/}"
+          echo "PREVIOUS_RELEASE=$PREVIOUS_RELEASE" >> "$GITHUB_ENV"
+          echo "release atual: ${PREVIOUS_RELEASE:-nenhuma (primeiro deploy)}"
+
       - name: Ativar a release (migrate, optimize, troca do link)
         run: ssh staging "bash '$APP_DIR/releases/$RELEASE/scripts/deploy/activate-release.sh' '$APP_DIR' '$RELEASE' '$PHP_BIN'"
 
@@ -115,8 +122,24 @@ jobs:
             if curl -fsS --max-time 10 "$APP_URL/up" > /dev/null; then echo "staging ok ($DEPLOY_SHA)"; exit 0; fi
             sleep 5
           done
-          echo "::error::$APP_URL/up não respondeu 200. Veja o rollback em docs/infra/staging.md."
+          echo "::error::$APP_URL/up não respondeu 200. O próximo passo faz o rollback automático (docs/infra/staging.md, seção 5)."
           exit 1
+
+      # Se algo falhou depois da troca do link (ex.: /up sem 200), volta o
+      # current para a release anterior. Não desfaz migrações (ver
+      # docs/infra/staging.md, seção 5). Se a falha foi antes da troca, o
+      # current ainda aponta para a release anterior e nada é feito.
+      - name: Rollback automático
+        if: failure() && env.RELEASE != '' && env.PREVIOUS_RELEASE != ''
+        run: |
+          ACTIVE="$(ssh staging "readlink '$APP_DIR/current' 2>/dev/null || true")"
+          if [ "${ACTIVE##*/}" != "$RELEASE" ]; then
+            echo "current não aponta para $RELEASE (aponta para '${ACTIVE##*/}'): link não foi trocado, rollback desnecessário."
+            exit 0
+          fi
+          echo "::warning::Rollback automático: $RELEASE -> $PREVIOUS_RELEASE (migrações NÃO são desfeitas)."
+          ssh staging "bash '$APP_DIR/releases/$RELEASE/scripts/deploy/rollback.sh' '$APP_DIR' '$PREVIOUS_RELEASE' '$PHP_BIN'"
+          curl -fsS --max-time 10 "$APP_URL/up" > /dev/null && echo "staging voltou para $PREVIOUS_RELEASE e /up responde 200"
 
       - name: Remover a chave
         if: always()
