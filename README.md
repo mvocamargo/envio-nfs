@@ -1,0 +1,105 @@
+# Portal de Faturamento de Fornecedores (envio-nfs)
+
+Portal da Agência VISIA para fornecedores enviarem notas fiscais (NFs) e PDFs de faturamento.
+
+- Produção: `https://nf.agenciavisia.com.br`
+- Staging: `https://nf-staging.agenciavisia.com.br`
+
+## Stack
+
+| Item | Versão |
+| --- | --- |
+| PHP | 8.4 (`config.platform.php = 8.4` no `composer.json`) |
+| Laravel | 13.x, sem starter kit de autenticação |
+| Banco | MySQL 8.0 / MariaDB 10.11, sempre com o driver `mysql` |
+| Front-end | Livewire 4 + Tailwind CSS 4 (Vite) |
+| Testes e qualidade | Pest 4, Laravel Pint, Larastan (nível 6) |
+| Fila | driver `database` (tabela `jobs`) |
+| Locale / fuso | `pt_BR` / `America/Sao_Paulo` |
+
+## Pré-requisitos
+
+- PHP 8.4 com as extensões `bcmath`, `ctype`, `fileinfo`, `intl`, `mbstring`, `openssl`, `pdo_mysql`, `tokenizer`, `xml` e `zip`
+- Composer 2
+- Node.js 22+ e npm
+- MySQL 8.0 ou MariaDB 10.11
+
+## Setup local do zero
+
+```bash
+git clone https://github.com/mvocamargo/envio-nfs.git
+cd envio-nfs
+
+# 1. Dependências
+composer install
+npm ci
+
+# 2. Ambiente
+cp .env.example .env
+php artisan key:generate
+# Ajuste DB_HOST, DB_PORT, DB_USERNAME e DB_PASSWORD no .env
+
+# 3. Bancos (desenvolvimento e testes)
+mysql -u root -p -e "CREATE DATABASE envio_nfs CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+                     CREATE DATABASE envio_nfs_testing CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+
+# 4. Migrações e assets
+php artisan migrate
+npm run build
+
+# 5. Subir a aplicação (servidor, fila, logs e Vite juntos)
+composer dev
+```
+
+A aplicação fica em <http://localhost:8000>. Para subir só o necessário, use `php artisan serve`, `php artisan queue:work` e `npm run dev` em terminais separados.
+
+### Testes
+
+Os testes usam o banco `envio_nfs_testing`, definido em `phpunit.xml`, com as credenciais do `.env`. Para usar outro host ou porta, exporte as variáveis antes de rodar:
+
+```bash
+php artisan test
+DB_PORT=3307 php artisan test
+```
+
+### Qualidade (o mesmo que o CI roda)
+
+```bash
+vendor/bin/pint --test                              # estilo (use sem --test para corrigir)
+vendor/bin/phpstan analyse --memory-limit=1G        # Larastan, nível 6
+php artisan test                                    # Pest
+```
+
+## CI
+
+O GitHub Actions (`.github/workflows/ci.yml`) roda em todo PR e push na `main`, com PHP 8.4, numa matriz **MySQL 8.0** e **MariaDB 10.11**: Pint, Larastan, migração com rollback e Pest. Depois do diagnóstico da T6a, a matriz fica só com o banco real da HostGator.
+
+## Configuração
+
+- **Segredos:** nenhum segredo vai para o repositório. O `.env.example` lista todas as variáveis (Google, AWS/S3, SES, fila, domínios). Os valores reais de staging e produção chegam pelo Paperclip Secrets.
+- **Regras de faturamento:** os limites ficam em `config/faturamento.php` e podem ser sobrescritos por variáveis `FATURAMENTO_*`:
+  - `max_nfs_por_envio` = 5
+  - `max_pdfs_por_envio` = 5
+  - `max_mb_por_pdf` = 10
+  - `dominio_permitido` = `agenciavisia.com.br`
+- **Layout:** `resources/views/layouts/app.blade.php` é o layout base responsivo em pt-BR. Use `<x-layouts::app title="…">`, que também é o layout padrão dos componentes Livewire.
+
+## Auditoria
+
+Toda ação relevante deve ser registrada na tabela `audit_logs` (somente inserção: o model impede update e delete):
+
+```php
+use App\Facades\Audit;
+
+Audit::log('fornecedor.envio_criado', $envio, ['nfs' => 3]);
+Audit::log('sistema.importacao', actor: $usuario); // autor explícito
+```
+
+Por padrão, o autor é o usuário autenticado. O serviço também grava o IP e o user agent da requisição.
+
+> **Limite da imutabilidade:** o bloqueio de update/delete vale só no Eloquent (`AuditLog`). Uma query direta (`DB::table('audit_logs')->update(...)`) não é bloqueada. A imutabilidade real, por permissões do usuário do banco, fica para a T6a.
+
+## Convenções
+
+- Duas trilhas no mesmo repositório: área do fornecedor (Dev 1) e painel/infra (Dev 2). Faça PRs pequenos e use migrações com timestamp.
+- Cada tarefa tem uma branch e um PR para `main`. Faça rebase em `main` antes de pedir revisão e só peça revisão com o CI verde.
