@@ -74,6 +74,10 @@ php artisan test                                    # Pest
 
 O GitHub Actions (`.github/workflows/ci.yml`) roda em todo PR e push na `main`, com PHP 8.4, numa matriz **MySQL 8.0** e **MariaDB 10.11**: Pint, Larastan, migração com rollback e Pest. Depois do diagnóstico da T6a, a matriz fica só com o banco real da HostGator.
 
+## Staging e deploy
+
+Cada merge em `main` com o CI verde publica o staging (`.github/workflows/deploy-staging.yml`) na HostGator por SSH: releases em `releases/`, link `current`, `migrate --force` e `optimize`. A estrutura no servidor, o cron da fila, os limites de upload, o S3, o SES, o diagnóstico da conta (`scripts/infra/diagnostico-hostgator.sh`) e o rollback estão em [`docs/infra/staging.md`](docs/infra/staging.md).
+
 ## Configuração
 
 - **Segredos:** nenhum segredo vai para o repositório. O `.env.example` lista todas as variáveis (Google, AWS/S3, SES, fila, domínios). Os valores reais de staging e produção chegam pelo Paperclip Secrets.
