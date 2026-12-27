@@ -101,6 +101,10 @@ for d in "$HOME"/public_html "$HOME"/public_html/*/; do
     [ -f "$d/wp-config.php" ] && item "**WordPress em $d**"
 done
 item "conteúdo de ~/public_html: $(ls -1 "$HOME/public_html" 2>/dev/null | head -n 20 | tr '\n' ' ')"
+item "uid da conta (compare com processo_uid do PHP web; igual = todos os sites leem os arquivos do portal): $(id -u)"
+for envf in "$HOME"/apps/envio-nfs-*/shared/.env; do
+    [ -f "$envf" ] && item "permissão de $envf: $(stat -c '%a' "$envf") (esperado 600)"
+done
 
 secao "Cron"
 item "crontab atual (comandos, sem horários): $(crontab -l 2>/dev/null | grep -v '^#' | grep -c .) linha(s)"
@@ -118,6 +122,8 @@ header('Cache-Control: no-store');
 echo 'sapi = ', PHP_SAPI, "\n", 'versao = ', PHP_VERSION, "\n";
 echo 'user_ini.filename = ', ini_get('user_ini.filename'), "\n";
 echo 'user_ini.cache_ttl = ', ini_get('user_ini.cache_ttl'), "\n";
+echo 'processo_uid = ', function_exists('posix_geteuid') ? posix_geteuid() : 'sem posix', "\n";
+echo 'open_basedir = ', ini_get('open_basedir') ?: '(vazio)', "\n";
 foreach (['upload_max_filesize', 'post_max_size', 'max_execution_time', 'max_input_time', 'memory_limit', 'max_file_uploads'] as $k) {
     echo $k, ' = ', ini_get($k), "\n";
 }

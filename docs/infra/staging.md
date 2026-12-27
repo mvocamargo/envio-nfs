@@ -133,3 +133,16 @@ Teste do aceite: envie um objeto e confira que `curl -I https://visia-envio-nfs-
 - **DMARC:** `_dmarc.agenciavisia.com.br TXT "v=DMARC1; p=none; rua=mailto:<caixa da VISIA>"` se ainda não existir. Depois de validar, subir para `quarantine`.
 - Opcional, recomendado: **custom MAIL FROM** (`mail.agenciavisia.com.br`) para alinhar o SPF ao DMARC.
 - No `.env`: `MAIL_MAILER=ses`. A conta precisa estar fora do sandbox (I4).
+
+## 11. Conta cPanel compartilhada (decisão da VISIA: opção b)
+
+A VISIA escolheu manter o portal **na mesma conta cPanel** do site da empresa e dos sites de teste (27/12/2026). O CTO recomendou a opção (a), uma conta separada, e aceita a (b) só com prazo curto e com os sites de teste fora da conta. Risco que sobra: todos os sites rodam com o mesmo usuário do sistema, então um site invadido consegue ler o `shared/.env` do portal.
+
+Mitigações obrigatórias nesta conta:
+
+1. **Sites de teste fora da conta** (ou desligados) antes de o portal receber dados reais. Responsável: VISIA.
+2. Código, `.env` e `storage/` fora do `public_html` (seção 3); `shared/.env` com `chmod 600` (o diagnóstico confere).
+3. **`open_basedir` nos outros sites** (MultiPHP INI Editor de cada domínio, limitado ao próprio docroot e `/tmp`). Assim o PHP desses sites não lê `~/apps/`. O diagnóstico mostra o `open_basedir` e o uid do PHP web.
+4. Usuário MySQL exclusivo do portal, com privilégios só no banco dele.
+5. Chaves AWS do portal com a política mínima (seção 9) e rotação depois de qualquer incidente em outro site da conta. O segredo do OAuth Google também é rotacionado nesse caso.
+6. WordPress e plugins dos outros sites atualizados; PHP 8.4 só no subdomínio do portal.
