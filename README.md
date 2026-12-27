@@ -88,6 +88,24 @@ Cada merge em `main` com o CI verde publica o staging (`.github/workflows/deploy
   - `dominio_permitido` = `agenciavisia.com.br`
 - **Layout:** `resources/views/layouts/app.blade.php` é o layout base responsivo em pt-BR. Use `<x-layouts::app title="…">`, que também é o layout padrão dos componentes Livewire.
 
+## Login do fornecedor (Google Workspace)
+
+A área do fornecedor só aceita login com Google (Socialite). Não existem rotas de senha, cadastro nem reset para o fornecedor.
+
+| Rota | Nome | Observação |
+| --- | --- | --- |
+| `GET /login` | `login` | Tela com o botão "Entrar com Google" |
+| `GET /auth/google/redirect` | `auth.google.redirect` | Envia `hd=agenciavisia.com.br` e `prompt=select_account` (o `hd` é só dica visual) |
+| `GET /auth/google/callback` | `auth.google.callback` | Validação no servidor |
+| `POST /logout` | `logout` | Invalida a sessão |
+| `GET /fornecedor` | `fornecedor.inicio` | Área autenticada |
+
+- **Validação no callback (A3):** o claim `hd` tem de ser igual a `dominio_permitido`, `email_verified` tem de ser `true` e o e-mail tem de terminar em `@agenciavisia.com.br`. Se algo falhar, nenhum usuário é criado, o usuário vê uma mensagem em pt-BR e a tentativa vai para `audit_logs` (`login.recusado`, com o `motivo`).
+- **Usuário (A2):** localizado ou criado pelo `google_id`. Nome, e-mail, avatar e `last_login_at` são atualizados a cada login.
+- **Sessão:** 8 h (`SESSION_LIFETIME=480`), regenerada no login e invalidada no logout. Login e logout são auditados (`login.sucesso`, `logout`).
+- **Rate limit:** 10 requisições por minuto por IP nas rotas `auth/google/*` (limiter `login-google`).
+- **Testes:** usam um Socialite simulado; o OAuth real só entra no staging (T6a). Para testar localmente com o Google, preencha `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` e `GOOGLE_REDIRECT_URI` no `.env`.
+
 ## Auditoria
 
 Toda ação relevante deve ser registrada na tabela `audit_logs` (somente inserção: o model impede update e delete):
