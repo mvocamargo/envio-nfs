@@ -144,7 +144,7 @@ it('recusa senha fraca ao criar admin pelo painel', function () {
 });
 
 it('edita nome e e-mail de um admin e audita os campos alterados', function () {
-    actingAdmin();
+    $logado = actingAdmin();
     $alvo = Admin::factory()->create();
 
     Livewire::test(EditAdmin::class, ['record' => $alvo->getRouteKey()])
@@ -156,7 +156,9 @@ it('edita nome e e-mail de um admin e audita os campos alterados', function () {
 
     expect($alvo->name)->toBe('Nome Novo')
         ->and($alvo->email)->toBe('novo@agenciavisia.com.br')
-        ->and(auditFor('admin.updated', $alvo)?->metadata['fields'])->toEqualCanonicalizing(['name', 'email']);
+        ->and(auditFor('admin.updated', $alvo)?->metadata['fields'])->toEqualCanonicalizing(['name', 'email'])
+        ->and(auditFor('admin.updated', $alvo)?->actor_id)->toBe($logado->id)
+        ->and(auditFor('admin.updated', $alvo)?->actor_type)->toBe($logado->getMorphClass());
 });
 
 it('desativa e reativa um admin pelo painel', function () {

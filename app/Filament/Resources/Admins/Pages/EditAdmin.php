@@ -33,13 +33,15 @@ class EditAdmin extends EditRecord
             $data['email'] = Str::lower((string) $data['email']);
         }
 
-        return DB::transaction(function () use ($record, $data): Model {
+        $actor = auth('admin')->user();
+
+        return DB::transaction(function () use ($record, $data, $actor): Model {
             $record->fill($data);
             $changes = array_keys($record->getDirty());
             $record->save();
 
             if ($changes !== []) {
-                Audit::log('admin.updated', $record, ['fields' => $changes]);
+                Audit::log('admin.updated', $record, ['fields' => $changes], $actor);
             }
 
             return $record;

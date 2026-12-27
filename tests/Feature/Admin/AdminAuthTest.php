@@ -139,6 +139,44 @@ it('bloqueia o login depois de 5 senhas erradas por minuto (e-mail + IP)', funct
         ->assertSet('userUndertakingMultiFactorAuthentication', fn ($value) => filled($value));
 });
 
+it('bloqueia o IP depois de 20 senhas erradas por minuto, somando vários e-mails', function () {
+    // Password spraying: o mesmo IP testa uma senha em vários e-mails, sem passar
+    // do limite por e-mail + IP em nenhum deles.
+    $emails = collect(range(1, Login::MAX_ATTEMPTS_PER_IP))->map(fn ($i) => "alvo{$i}@exemplo.com.br");
+
+    foreach ($emails as $email) {
+        attemptAdminLogin($email, 'senha-errada')->assertHasFormErrors(['email']);
+    }
+
+    // Um admin válido, nunca tentado antes, também fica barrado nesse IP, mesmo com a senha certa.
+    $admin = Admin::factory()->withMfa()->create();
+    attemptAdminLogin($admin->email)
+        ->assertNotified()
+        ->assertSet('userUndertakingMultiFactorAuthentication', null);
+
+    assertGuest('admin');
+    expect(AuditLog::query()->where('action', 'admin.login_failed')->count())->toBe(Login::MAX_ATTEMPTS_PER_IP)
+        ->and(lastAudit('admin.login_throttled')->metadata)->toMatchArray(['email' => $admin->email, 'scope' => 'ip']);
+
+    // O contador é do IP (os testes do Livewire sempre usam 127.0.0.1).
+    expect(RateLimiter::attempts('admin-login-ip:'.hash('sha256', '127.0.0.1')))->toBe(Login::MAX_ATTEMPTS_PER_IP);
+
+    // Passado o minuto, o IP volta a poder tentar.
+    travel(Login::DECAY_SECONDS + 1)->seconds();
+    attemptAdminLogin($admin->email)
+        ->assertHasNoFormErrors()
+        ->assertSet('userUndertakingMultiFactorAuthentication', fn ($value) => filled($value));
+});
+
+it('não zera o teto por IP quando uma senha está certa', function () {
+    $admin = Admin::factory()->withMfa()->create();
+
+    attemptAdminLogin('alvo@exemplo.com.br', 'senha-errada');
+    attemptAdminLogin($admin->email)->assertHasNoFormErrors();
+
+    expect(RateLimiter::attempts('admin-login-ip:'.hash('sha256', '127.0.0.1')))->toBe(1);
+});
+
 it('zera o contador de tentativas quando a senha está certa', function () {
     $admin = Admin::factory()->withMfa()->create();
 
