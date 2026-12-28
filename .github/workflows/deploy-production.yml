@@ -6,6 +6,9 @@ name: Deploy produção
 # Travas:
 #   1. só tags vX.Y.Z publicadas como release (ou dispatch informando a tag);
 #   2. o commit da tag precisa estar no `main` e ter o CI verde;
+#   2b. o mesmo código (árvore de arquivos) precisa ter tido um deploy de
+#      staging com sucesso (scripts/deploy/conferir-staging.sh). Senão para
+#      aqui, antes da aprovação;
 #   3. o ambiente `production` do GitHub exige aprovação manual (required
 #      reviewers) antes do job de deploy começar;
 #   4. a variável de repositório PRODUCTION_DEPLOY_ENABLED precisa ser "true".
@@ -48,7 +51,7 @@ jobs:
           fi
           SHA="$(git rev-parse --verify "refs/tags/$TAG^{commit}")"
           if ! git merge-base --is-ancestor "$SHA" origin/main; then
-            echo "::error::$TAG ($SHA) não está no main. Até a T7 a produção só recebe o que já está no main."; exit 1
+            echo "::error::$TAG ($SHA) não está no main. A produção só recebe o que foi promovido de staging para main."; exit 1
           fi
           CI="$(gh run list --workflow ci.yml --commit "$SHA" --event push --status success --limit 1 --json databaseId --jq 'length')"
           if [ "$CI" != "1" ]; then
@@ -56,7 +59,17 @@ jobs:
           fi
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "### Produção: $TAG ($SHA) aguardando aprovação" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Mesmo código já publicado no staging
+        env:
+          SHA: ${{ steps.tag.outputs.sha }}
+        run: |
+          STAGING="$(bash scripts/deploy/conferir-staging.sh "$SHA")"
+          echo "$STAGING"
+          {
+            echo "### Produção: $TAG ($SHA) aguardando aprovação"
+            echo "$STAGING"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
     needs: conferir

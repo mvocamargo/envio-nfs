@@ -1,6 +1,10 @@
 name: Deploy staging
 
-# Cada merge em `main` com o CI verde publica o staging na HostGator
+# O SHA publicado vai no nome do run: a trava da produção
+# (scripts/deploy/conferir-staging.sh) procura por ele.
+run-name: Deploy staging · ${{ github.event.workflow_run.head_sha || github.sha }}
+
+# Cada merge em `staging` com o CI verde publica o staging na HostGator
 # (https://nf-staging.agenciavisia.com.br). O deploy em si está em deploy.yml.
 # Configuração e rollback: docs/infra/staging.md e docs/runbook.md.
 #
@@ -11,7 +15,7 @@ on:
   workflow_run:
     workflows: [CI]
     types: [completed]
-    branches: [main]
+    branches: [staging]
   workflow_dispatch:
 
 permissions:

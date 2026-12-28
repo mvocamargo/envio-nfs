@@ -15,17 +15,56 @@ cd $APP/current
 > **Firewall da HostGator:** várias conexões SSH seguidas bloqueiam o IP. Abra **uma** sessão e faça tudo nela.
 > Se o IP for bloqueado, a liberação é feita pela VISIA no cPanel ou no suporte da HostGator.
 
+## 0. Fluxo de branches (staging obrigatório)
+
+```
+tarefa/hotfix ──PR──▶ staging ──(CI verde, deploy automático)──▶ nf-staging   ← teste
+                         │
+                         └──PR de promoção──▶ main ──(release vX.Y.Z + aprovação)──▶ nf (produção)
+```
+
+- **`staging`** é a branch padrão e a base de **todos** os PRs. Cada merge nela, com o CI verde, publica o staging.
+- **`main`** é só a produção. Só recebe o PR de promoção `staging -> main`. O check **Origem do PR para main** reprova qualquer outra origem, e a proteção do GitHub não deixa mesclar sem ele.
+- Push direto em `staging` e em `main` é recusado (proteção de branch, vale para admins também).
+- A produção confere o staging: o workflow **Deploy produção** só segue se o **mesmo código** (árvore de arquivos) da tag teve um deploy de staging com sucesso (`/up` 200). Senão para antes da aprovação.
+
+**Começar uma tarefa**
+
+1. `git fetch && git switch -c t9/minha-tarefa origin/staging`
+2. Commits, `git push -u origin t9/minha-tarefa` e PR com **base `staging`** (é a padrão).
+3. CI verde e revisão do CTO; merge em `staging`.
+
+**Testar no staging**
+
+1. Depois do merge, **Actions > Deploy staging** publica o commit (o nome do run traz o SHA). Espere ficar verde.
+2. Teste em <https://nf-staging.agenciavisia.com.br> com o roteiro da tarefa.
+3. Se algo quebrar: corrija com um novo PR para `staging` (ou faça o rollback do staging, `docs/infra/staging.md`, seção 5).
+
+**Promover para a produção**
+
+1. Abra o PR **`staging -> main`** (GitHub > Pull requests > New, base `main`, compare `staging`).
+2. Preencha a parte "Promoção" do modelo: commit publicado no staging, tarefas incluídas, roteiro testado, quem testou.
+3. CI verde, check **Origem do PR para main** verde, revisão. Merge com **Create a merge commit** (sem squash): o `main` fica com o mesmo código do staging.
+
+**Correção urgente (hotfix)**
+
+Também passa pelo staging, sem atalho para o `main`:
+
+1. `git switch -c hotfix/descricao origin/staging`, PR para `staging`, merge.
+2. Teste no staging, promoção `staging -> main` e release nova (seção 1).
+3. Enquanto isso, se a produção estiver quebrada, faça o rollback da release (seção 2).
+
 ## 1. Deploy da produção
 
-A produção só recebe **tags `vX.Y.Z` que já estão no `main` com o CI verde**. Até a T7, só entra o que já está no `main`.
+A produção só recebe **tags `vX.Y.Z` que estão no `main`, com o CI verde e cujo código já foi publicado no staging com sucesso**.
 
-1. Confira que o staging está bem com o mesmo commit (o staging publica cada merge em `main`).
+1. Faça a promoção `staging -> main` (seção 0). O staging tem que estar publicado e testado com o mesmo código.
 2. GitHub > **Releases > Draft a new release**: tag nova `vX.Y.Z` no `main`, notas do que muda, **Publish release**.
-3. O workflow **Deploy produção** confere a tag (formato, `main`, CI) e para em **Waiting for review**.
+3. O workflow **Deploy produção** confere a tag (formato, `main`, CI) e o staging (`scripts/deploy/conferir-staging.sh`: procura um run verde do **Deploy staging** com a mesma árvore de arquivos e o passo `Verificar /up` verde). Se o código nunca passou pelo staging, ele para com erro antes da aprovação. Se passou, para em **Waiting for review**.
 4. O aprovador do ambiente `production` (hoje `mvocamargo`) clica em **Review deployments > Approve**.
 5. O deploy envia a release, roda `migrate --force` e `optimize`, troca o link `current`, roda `queue:restart` e confere `/up`. Se o `/up` falhar, o rollback automático volta para a release anterior e o job fica vermelho.
 
-Republicar uma tag que já existe: **Actions > Deploy produção > Run workflow** com a tag.
+Republicar uma tag que já existe: **Actions > Deploy produção > Run workflow** com a tag (a conferência do staging roda de novo).
 
 ## 2. Rollback
 
@@ -40,7 +79,7 @@ ls $APP/releases                                                           # as 
 ```
 
 - **O rollback não desfaz migrações.** Se a migração da release ruim precisar sair, rode antes do rollback, ainda na release ruim: `$PHP artisan migrate:rollback --step=1 --force`. Por isso as migrações só adicionam (remover colunas num deploy seguinte).
-- Depois, corrija em `main` e publique uma tag nova. Não reaproveite a tag da versão ruim.
+- Depois, corrija pelo fluxo normal (PR para `staging`, teste, promoção) e publique uma tag nova. Não reaproveite a tag da versão ruim.
 
 ## 3. Criar admin
 

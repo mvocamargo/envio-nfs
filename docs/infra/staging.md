@@ -2,7 +2,7 @@
 
 URL: <https://nf-staging.agenciavisia.com.br> · hospedagem compartilhada HostGator (H1) · estrutura do A18.
 
-O staging é atualizado sozinho a cada merge em `main` com o CI verde (`.github/workflows/deploy-staging.yml`).
+O staging é atualizado sozinho a cada merge na branch `staging` com o CI verde (`.github/workflows/deploy-staging.yml`). A `staging` é a base de todos os PRs; o `main` é só a produção e recebe só a promoção `staging -> main` (fluxo em `docs/runbook.md`, seção 0). A produção só aceita código que já teve deploy de staging com sucesso.
 
 ## 1. Acessos necessários (VISIA)
 
@@ -60,7 +60,7 @@ Preparação, uma vez só:
 
 ## 4. Deploy automático
 
-A cada merge em `main`, quando o CI termina verde, o workflow **Deploy staging** chama o deploy reutilizável (`deploy.yml`, o mesmo da produção). Todo o SSH passa por **uma única conexão** multiplexada (`ControlMaster`), por causa do firewall da HostGator. O deploy:
+A cada merge em `staging`, quando o CI termina verde, o workflow **Deploy staging** (o nome do run traz o SHA publicado, usado pela trava da produção) chama o deploy reutilizável (`deploy.yml`, o mesmo da produção). Todo o SSH passa por **uma única conexão** multiplexada (`ControlMaster`), por causa do firewall da HostGator. O deploy:
 
 1. faz checkout do SHA que passou no CI;
 2. roda `composer install --no-dev --optimize-autoloader` e `npm ci && npm run build`;
@@ -89,7 +89,7 @@ bash ~/apps/envio-nfs-staging/current/scripts/deploy/rollback.sh ~/apps/envio-nf
 
 O rollback troca o link `current` para a release anterior, refaz o `optimize` e roda `queue:restart`. **Ele não desfaz migrações.** Se a release ruim criou uma migração que precisa sair, rode antes, ainda na release ruim: `php artisan migrate:rollback --step=1 --force`.
 
-Para evitar que o próximo merge publique de novo a versão com problema, corrija em `main` ou desligue `STAGING_DEPLOY_ENABLED` enquanto isso.
+Para evitar que o próximo merge publique de novo a versão com problema, corrija com um PR para `staging` ou desligue `STAGING_DEPLOY_ENABLED` enquanto isso.
 
 ## 6. Cron e fila
 

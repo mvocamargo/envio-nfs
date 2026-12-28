@@ -1,8 +1,10 @@
 name: CI
 
+# staging: base de todos os PRs (cada push verde publica o staging).
+# main: só a produção (recebe só a promoção staging -> main). Ver docs/runbook.md.
 on:
   push:
-    branches: [main]
+    branches: [staging, main]
   pull_request:
 
 permissions:

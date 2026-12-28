@@ -72,13 +72,13 @@ php artisan test                                    # Pest
 
 ## CI
 
-O GitHub Actions (`.github/workflows/ci.yml`) roda em todo PR e push na `main`, com PHP 8.4, numa matriz **MySQL 8.0** e **MariaDB 10.11**: Pint, Larastan, migração com rollback e Pest. Depois do diagnóstico da T6a, a matriz fica só com o banco real da HostGator.
+O GitHub Actions (`.github/workflows/ci.yml`) roda em todo PR e push em `staging` e `main`, com PHP 8.4, numa matriz **MySQL 8.0** e **MariaDB 10.11**: Pint, Larastan, migração com rollback e Pest. Depois do diagnóstico da T6a, a matriz fica só com o banco real da HostGator.
 
 ## Staging e deploy
 
-Cada merge em `main` com o CI verde publica o staging (`.github/workflows/deploy-staging.yml`) na HostGator por SSH: releases em `releases/`, link `current`, `migrate --force` e `optimize`. A estrutura no servidor, o cron da fila, os limites de upload, o S3, o e-mail (Resend), o diagnóstico da conta (`scripts/infra/diagnostico-hostgator.sh`) e o rollback estão em [`docs/infra/staging.md`](docs/infra/staging.md).
+Cada merge na branch `staging` com o CI verde publica o staging (`.github/workflows/deploy-staging.yml`) na HostGator por SSH: releases em `releases/`, link `current`, `migrate --force` e `optimize`. A estrutura no servidor, o cron da fila, os limites de upload, o S3, o e-mail (Resend), o diagnóstico da conta (`scripts/infra/diagnostico-hostgator.sh`) e o rollback estão em [`docs/infra/staging.md`](docs/infra/staging.md).
 
-A produção (`https://nf.agenciavisia.com.br`) só recebe **releases `vX.Y.Z`** que já estão no `main`, com aprovação manual no ambiente `production` do GitHub (`.github/workflows/deploy-production.yml`). Backup diário do banco no S3 (`php artisan backup:database`) e restauração (`php artisan backup:restore`). Operação: [`docs/runbook.md`](docs/runbook.md) · preparação da produção: [`docs/infra/producao.md`](docs/infra/producao.md).
+A produção (`https://nf.agenciavisia.com.br`) só recebe **releases `vX.Y.Z`** que estão no `main` e cujo código já teve deploy de staging com sucesso, com aprovação manual no ambiente `production` do GitHub (`.github/workflows/deploy-production.yml`). Backup diário do banco no S3 (`php artisan backup:database`) e restauração (`php artisan backup:restore`). Operação: [`docs/runbook.md`](docs/runbook.md) · preparação da produção: [`docs/infra/producao.md`](docs/infra/producao.md).
 
 ## Configuração
 
@@ -161,4 +161,5 @@ Os assets do Filament (`public/css/filament`, `public/js/filament`, `public/font
 ## Convenções
 
 - Duas trilhas no mesmo repositório: área do fornecedor (Dev 1) e painel/infra (Dev 2). Faça PRs pequenos e use migrações com timestamp.
-- Cada tarefa tem uma branch e um PR para `main`. Faça rebase em `main` antes de pedir revisão e só peça revisão com o CI verde.
+- **Staging obrigatório:** cada tarefa tem uma branch e um PR para **`staging`** (branch padrão). Faça rebase em `staging` antes de pedir revisão e só peça revisão com o CI verde.
+- O `main` é só a produção e só recebe o PR de promoção `staging -> main`, depois do teste no staging. Hotfix também passa pelo staging. Passo a passo (tarefa, teste no staging, promoção, release, hotfix): [`docs/runbook.md`, seção 0](docs/runbook.md).

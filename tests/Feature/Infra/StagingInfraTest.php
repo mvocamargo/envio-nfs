@@ -156,7 +156,7 @@ it('publica com composer sem dev, migrate --force, optimize e troca atômica do 
 
     expect($staging)
         ->toContain('workflows: [CI]')
-        ->toContain('branches: [main]')
+        ->toContain('branches: [staging]')
         ->toContain("github.event.workflow_run.conclusion == 'success'")
         ->toContain('uses: ./.github/workflows/deploy.yml')
         ->toContain('environment: staging')
@@ -220,6 +220,8 @@ it('não guarda segredos nos arquivos de infraestrutura', function () {
         'docs/runbook.md',
         'scripts/deploy/activate-release.sh',
         'scripts/deploy/rollback.sh',
+        'scripts/deploy/conferir-staging.sh',
+        '.github/workflows/pr-origem.yml',
         'scripts/infra/diagnostico-hostgator.sh',
         'docs/infra/iam-policy-staging.json',
         'docs/infra/s3-bucket-policy-staging.json',
