@@ -9,7 +9,7 @@
             "Condition": {
                 "StringLike": {
                     "s3:prefix": [
-                        "envios/*",
+                        "invoices/*",
                         "livewire-tmp/*",
                         "backups/*"
                     ]
@@ -25,9 +25,15 @@
                 "s3:DeleteObject"
             ],
             "Resource": [
-                "arn:aws:s3:::visia-envio-nfs-production/envios/*",
+                "arn:aws:s3:::visia-envio-nfs-production/invoices/*",
                 "arn:aws:s3:::visia-envio-nfs-production/livewire-tmp/*"
             ]
+        },
+        {
+            "Sid": "DownloadPorVersaoDosPdfs",
+            "Effect": "Allow",
+            "Action": "s3:GetObjectVersion",
+            "Resource": "arn:aws:s3:::visia-envio-nfs-production/invoices/*"
         },
         {
             "Sid": "BackupsSoEscritaELeitura",

@@ -68,7 +68,7 @@ it('limita a política IAM da produção ao bucket próprio, sem apagar backups'
     $resources = $statements->flatMap(fn (array $s) => (array) $s['Resource']);
 
     expect($resources->filter(fn (string $r) => str_starts_with($r, 'arn:aws:s3:::'))->values()->all())
-        ->each->toMatch('#^arn:aws:s3:::visia-envio-nfs-production(/(envios|livewire-tmp|backups)/\*)?$#');
+        ->each->toMatch('#^arn:aws:s3:::visia-envio-nfs-production(/(invoices|livewire-tmp|backups)/\*)?$#');
 
     $backups = $statements->filter(fn (array $s) => in_array('arn:aws:s3:::visia-envio-nfs-production/backups/*', (array) $s['Resource'], true));
     expect($backups->flatMap(fn (array $s) => (array) $s['Action'])->sort()->values()->all())->toBe(['s3:GetObject', 's3:PutObject']);

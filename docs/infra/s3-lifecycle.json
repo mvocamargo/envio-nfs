@@ -18,7 +18,7 @@
         {
             "ID": "versoes-antigas-30-dias",
             "Status": "Enabled",
-            "Filter": { "Prefix": "envios/" },
+            "Filter": { "Prefix": "invoices/" },
             "NoncurrentVersionExpiration": { "NoncurrentDays": 30 },
             "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 }
         },
