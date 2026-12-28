@@ -3,6 +3,7 @@
 namespace App\Services\Envios;
 
 use App\Facades\Audit;
+use App\Jobs\EnviarConfirmacaoDoEnvio;
 use App\Models\Company;
 use App\Models\Submission;
 use App\Models\SubmissionInvoice;
@@ -14,6 +15,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -30,7 +32,9 @@ use Throwable;
  *    e nada fica pela metade.
  *
  * O mesmo token de idempotência do mesmo fornecedor devolve o envio que já
- * existe, sem gravar outro (A6).
+ * existe, sem gravar outro (A6) nem mandar outro e-mail.
+ *
+ * Depois do commit, o e-mail de confirmação vai para a fila (T4).
  */
 class RegistroDeEnvios
 {
@@ -66,7 +70,7 @@ class RegistroDeEnvios
                 }
             }
 
-            return DB::transaction(fn (): Submission => $this->gravar(
+            $envio = DB::transaction(fn (): Submission => $this->gravar(
                 $user, $empresa, $mesReferencia, $notas, $token, $uuid, $arquivosPorNota,
             ));
         } catch (Throwable $erro) {
@@ -78,6 +82,28 @@ class RegistroDeEnvios
             }
 
             throw $erro;
+        }
+
+        // Fora do try: o envio já está gravado e nada do e-mail pode apagar
+        // os PDFs nem fazer o envio parecer falho.
+        $this->agendarEmail($envio);
+
+        return $envio;
+    }
+
+    /**
+     * Põe o e-mail de confirmação na fila (T4). O job só entra na fila
+     * depois do commit (`afterCommit`), inclusive se este serviço for chamado
+     * dentro de outra transação. Uma falha aqui (fila fora do ar, ou o
+     * próprio envio do e-mail numa fila `sync`) só é registrada: o envio
+     * continua válido e o e-mail pode ser reenviado pelo painel (T5c).
+     */
+    private function agendarEmail(Submission $envio): void
+    {
+        try {
+            Bus::dispatch(new EnviarConfirmacaoDoEnvio($envio));
+        } catch (Throwable $erro) {
+            report($erro);
         }
     }
 
