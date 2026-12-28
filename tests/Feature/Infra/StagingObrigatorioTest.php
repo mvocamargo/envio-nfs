@@ -161,7 +161,7 @@ it('publica o staging pela branch staging e não faz deploy por merge no main', 
 
     expect($staging)
         ->toContain("workflows: [CI]\n    types: [completed]\n    branches: [staging]")
-        ->not->toContain('branches: [main]')
+        ->and(str_contains($staging, 'branches: [main]'))->toBeFalse()
         ->and(workflow('ci.yml'))->toContain('branches: [staging, main]');
 
     // nenhum workflow publica a partir de push/merge no main
@@ -180,23 +180,28 @@ it('reprova PR para main que não venha da branch staging do próprio repositór
         ->toContain('[ "$BASE" != "main" ]')
         ->toContain('[ "$HEAD" = "staging" ] && [ "$HEAD_REPO" = "$REPO" ]')
         ->toContain('exit 1')
-        ->toContain('permissions: {}');
+        // a existência da staging vem da API; se a API falhar, o job falha
+        ->toContain('gh api "repos/$REPO/branches" --paginate')
+        ->toContain("permissions:\n  contents: read\n");
 });
 
-it('roda a regra de origem do PR como o GitHub rodaria', function (string $base, string $head, string $headRepo, int $esperado) {
-    preg_match('/        run: \|\n(.*)\z/s', workflow('pr-origem.yml'), $match);
-    $script = preg_replace('/^ {10}/m', '', $match[1]);
+it('roda a regra de origem do PR como o GitHub rodaria', function (string $base, string $head, string $headRepo, string $stagingExiste, int $esperado) {
+    // o último "run: |" do arquivo é o passo da regra
+    preg_match('/.*        run: \|\n(.*)\z/s', workflow('pr-origem.yml'), $match);
+    $script = (string) preg_replace('/^ {10}/m', '', $match[1]);
 
-    $process = new Process(['bash', '-c', $script], null, ['BASE' => $base, 'HEAD' => $head, 'HEAD_REPO' => $headRepo, 'REPO' => 'mvocamargo/envio-nfs']);
+    $process = new Process(['bash', '-c', $script], null, ['STAGING_EXISTE' => $stagingExiste, 'BASE' => $base, 'HEAD' => $head, 'HEAD_REPO' => $headRepo, 'REPO' => 'mvocamargo/envio-nfs']);
     $process->run();
 
     expect($process->getExitCode())->toBe($esperado);
 })->with([
-    'promoção staging -> main' => ['main', 'staging', 'mvocamargo/envio-nfs', 0],
-    'tarefa -> main' => ['main', 't9/tarefa', 'mvocamargo/envio-nfs', 1],
-    'hotfix -> main' => ['main', 'hotfix/urgente', 'mvocamargo/envio-nfs', 1],
-    'staging de um fork -> main' => ['main', 'staging', 'alguem/envio-nfs', 1],
-    'tarefa -> staging' => ['staging', 't9/tarefa', 'mvocamargo/envio-nfs', 0],
+    'promoção staging -> main' => ['main', 'staging', 'mvocamargo/envio-nfs', 'true', 0],
+    'tarefa -> main' => ['main', 't9/tarefa', 'mvocamargo/envio-nfs', 'true', 1],
+    'hotfix -> main' => ['main', 'hotfix/urgente', 'mvocamargo/envio-nfs', 'true', 1],
+    'staging de um fork -> main' => ['main', 'staging', 'alguem/envio-nfs', 'true', 1],
+    'tarefa -> staging' => ['staging', 't9/tarefa', 'mvocamargo/envio-nfs', 'true', 0],
+    'antes da virada (sem staging), PR #6 -> main' => ['main', 't6b/producao-backup-runbook', 'mvocamargo/envio-nfs', 'false', 0],
+    'antes da virada, saída vazia do passo da API' => ['main', 't9/tarefa', 'mvocamargo/envio-nfs', '', 0],
 ]);
 
 it('traz o checklist do staging no modelo do PR de promoção', function () {
