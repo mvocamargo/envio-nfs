@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Fornecedor\EnvioController;
 use App\Livewire\Fornecedor\NovoEnvio;
 use App\Models\AuditLog;
 use App\Models\Company;
@@ -660,6 +661,43 @@ it('baixa o PDF por URL assinada de 5 minutos, como anexo', function () {
 
     expect(AuditLog::query()->where('action', 'submission.file_downloaded')->count())->toBe(1);
 });
+
+it('baixa como anexo mesmo quando o nome original tem %, acentos ou travessão', function (string $original, string $esperado) {
+    $user = fornecedorComEmpresa();
+    formulario($user, [nota('1')])->call('confirmar')->assertHasNoErrors();
+    $envio = Submission::query()->sole();
+    $arquivo = $envio->files->first();
+    assert($arquivo instanceof SubmissionFile);
+    $arquivo->forceFill(['original_name' => $original])->save();
+
+    $opcoesRecebidas = null;
+    Storage::disk('s3')->buildTemporaryUrlsUsing(function (string $path, DateTimeInterface $expira, array $opcoes) use (&$opcoesRecebidas) {
+        $opcoesRecebidas = $opcoes;
+
+        return 'https://bucket.example/'.$path.'?assinado=1';
+    });
+
+    actingAs($user)->get(route('fornecedor.envios.arquivos.download', [$envio, $arquivo]))
+        ->assertStatus(302)
+        ->assertRedirect('https://bucket.example/'.$arquivo->path.'?assinado=1');
+
+    expect($opcoesRecebidas['ResponseContentDisposition'])->toStartWith('attachment;')
+        ->toBe($esperado);
+})->with([
+    'NF 10%.pdf' => ['NF 10%.pdf', "attachment; filename=\"NF 10_.pdf\"; filename*=utf-8''NF%2010%25.pdf"],
+    'Nota nº 1 – março.pdf' => ['Nota nº 1 – março.pdf', "attachment; filename=\"Nota n_ 1 _ mar_o.pdf\"; filename*=utf-8''Nota%20n%C2%BA%201%20%E2%80%93%20mar%C3%A7o.pdf"],
+]);
+
+it('gera fallback ASCII seguro para qualquer nome de arquivo', function (string $original, string $esperado) {
+    expect(EnvioController::dispositionAnexo($original))->toBe($esperado);
+})->with([
+    'ASCII simples' => ['nf-1.pdf', 'attachment; filename=nf-1.pdf'],
+    'barra invertida' => ['pasta\\nf.pdf', 'attachment; filename=pasta_nf.pdf'],
+    'só não-ASCII' => ['ção.pdf', "attachment; filename=__o.pdf; filename*=utf-8''%C3%A7%C3%A3o.pdf"],
+    'sem nome' => ['.pdf', 'attachment; filename=nota-fiscal.pdf'],
+    'só símbolos' => ['%%.pdf', "attachment; filename=nota-fiscal.pdf; filename*=utf-8''%25%25.pdf"],
+    'UTF-8 inválido' => ["nf\xff.pdf", 'attachment; filename="nf?.pdf"'],
+]);
 
 // --- IDOR ------------------------------------------------------------------------------------
 
