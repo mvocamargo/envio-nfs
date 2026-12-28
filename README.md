@@ -76,13 +76,13 @@ O GitHub Actions (`.github/workflows/ci.yml`) roda em todo PR e push na `main`, 
 
 ## Staging e deploy
 
-Cada merge em `main` com o CI verde publica o staging (`.github/workflows/deploy-staging.yml`) na HostGator por SSH: releases em `releases/`, link `current`, `migrate --force` e `optimize`. A estrutura no servidor, o cron da fila, os limites de upload, o S3, o SES, o diagnóstico da conta (`scripts/infra/diagnostico-hostgator.sh`) e o rollback estão em [`docs/infra/staging.md`](docs/infra/staging.md).
+Cada merge em `main` com o CI verde publica o staging (`.github/workflows/deploy-staging.yml`) na HostGator por SSH: releases em `releases/`, link `current`, `migrate --force` e `optimize`. A estrutura no servidor, o cron da fila, os limites de upload, o S3, o e-mail (Resend), o diagnóstico da conta (`scripts/infra/diagnostico-hostgator.sh`) e o rollback estão em [`docs/infra/staging.md`](docs/infra/staging.md).
 
 A produção (`https://nf.agenciavisia.com.br`) só recebe **releases `vX.Y.Z`** que já estão no `main`, com aprovação manual no ambiente `production` do GitHub (`.github/workflows/deploy-production.yml`). Backup diário do banco no S3 (`php artisan backup:database`) e restauração (`php artisan backup:restore`). Operação: [`docs/runbook.md`](docs/runbook.md) · preparação da produção: [`docs/infra/producao.md`](docs/infra/producao.md).
 
 ## Configuração
 
-- **Segredos:** nenhum segredo vai para o repositório. O `.env.example` lista todas as variáveis (Google, AWS/S3, SES, fila, domínios). Os valores reais de staging e produção chegam pelo Paperclip Secrets.
+- **Segredos:** nenhum segredo vai para o repositório. O `.env.example` lista todas as variáveis (Google, AWS/S3, Resend, fila, domínios). Os valores reais de staging e produção chegam pelo Paperclip Secrets.
 - **Regras de faturamento:** os limites ficam em `config/faturamento.php` e podem ser sobrescritos por variáveis `FATURAMENTO_*`:
   - `max_nfs_por_envio` = 5
   - `max_pdfs_por_envio` = 5

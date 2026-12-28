@@ -3,7 +3,9 @@
 use App\Http\Middleware\StrictTransportSecurity;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Mail\Transport\ResendTransport;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Mail;
 
 use function Pest\Laravel\get;
 
@@ -104,7 +106,7 @@ it('aceita um PDF no limite e um envio completo no .user.ini', function () {
         ->and((int) $ini['max_execution_time'])->toBeGreaterThanOrEqual(60);
 });
 
-it('limita a política IAM do staging ao bucket, aos prefixos e ao remetente', function () {
+it('limita a política IAM do staging ao bucket e aos prefixos', function () {
     $statements = policyStatements('docs/infra/iam-policy-staging.json');
     $actions = $statements->flatMap(fn (array $s) => (array) $s['Action']);
     $resources = $statements->flatMap(fn (array $s) => (array) $s['Resource']);
@@ -129,8 +131,15 @@ it('limita a política IAM do staging ao bucket, aos prefixos e ao remetente', f
         ->toBe(['arn:aws:s3:::visia-envio-nfs-staging/invoices/*'])
         ->and($actions->all())->not->toContain('s3:DeleteObjectVersion');
 
-    $ses = $statements->firstWhere('Sid', 'EmailSoDoRemetenteDoPortal');
-    expect($ses['Condition']['StringEquals']['ses:FromAddress'])->toBe(config('mail.from.address'));
+    // e-mail vai pelo Resend (decisão da VISIA em 28/12/2026): a chave AWS não envia e-mail
+    expect($actions->filter(fn (string $a) => str_starts_with($a, 'ses:'))->all())->toBe([]);
+});
+
+it('envia e-mail pelo Resend quando MAIL_MAILER=resend', function () {
+    config(['mail.default' => 'resend', 'services.resend.key' => 're_teste']);
+
+    expect(Mail::mailer()->getSymfonyTransport())
+        ->toBeInstanceOf(ResendTransport::class);
 });
 
 it('nega acesso sem TLS no bucket do staging', function () {

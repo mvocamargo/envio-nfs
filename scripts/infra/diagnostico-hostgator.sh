@@ -80,7 +80,7 @@ else
 fi
 
 secao "Saída HTTPS para a AWS"
-for url in https://s3.sa-east-1.amazonaws.com https://email.sa-east-1.amazonaws.com https://sts.amazonaws.com; do
+for url in https://s3.sa-east-1.amazonaws.com https://api.resend.com https://sts.amazonaws.com; do
     code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$url" 2>&1)"
     item "$url -> HTTP $code (qualquer código HTTP = saída liberada; 000 = bloqueada)"
 done

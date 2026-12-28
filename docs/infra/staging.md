@@ -9,9 +9,9 @@ O staging é atualizado sozinho a cada merge em `main` com o CI verde (`.github/
 | Código | O quê | Usado para |
 | --- | --- | --- |
 | I6 | SSH por chave na HostGator, subdomínio `nf-staging`, banco MySQL de staging, PHP 8.4 | diagnóstico, deploy, cron |
-| I5 | DNS de `agenciavisia.com.br` | subdomínio, DKIM/SPF/DMARC do SES |
+| I5 | DNS de `agenciavisia.com.br` | subdomínio, DKIM/SPF/DMARC do Resend |
 | I3 | conta AWS e bucket `visia-envio-nfs-staging` | PDFs e backups |
-| I4 | SES fora do sandbox, região `sa-east-1` | e-mails |
+| I4 | ~~SES~~ **Resend** (decisão da VISIA, 28/12/2026): domínio verificado e API key | e-mails |
 | I2 | OAuth Interno no Google Cloud, redirect `https://nf-staging.agenciavisia.com.br/auth/google/callback` | login da equipe |
 
 Os valores chegam pelo Paperclip Secrets. Nada disso entra no repositório.
@@ -24,7 +24,7 @@ ssh usuario@host 'bash -s' < scripts/infra/diagnostico-hostgator.sh
 ssh usuario@host 'DB_USER=... DB_PASS=... DB_NAME=... PROBE_URL=https://nf-staging.agenciavisia.com.br PROBE_WEBROOT=~/apps/envio-nfs-staging/current/public bash -s' < scripts/infra/diagnostico-hostgator.sh
 ```
 
-O script só lê a conta. Ele mostra o PHP 8.4 e as extensões do A18, os limites de upload do CLI, `proc_open`, `mysqldump`, a versão do banco, a saída HTTPS para S3/SES, a quota de espaço e inodes, o PHP de cada domínio (MultiPHP Manager) e se há outros sites (ex.: WordPress) na conta.
+O script só lê a conta. Ele mostra o PHP 8.4 e as extensões do A18, os limites de upload do CLI, `proc_open`, `mysqldump`, a versão do banco, a saída HTTPS para S3 e para a API do Resend, a quota de espaço e inodes, o PHP de cada domínio (MultiPHP Manager) e se há outros sites (ex.: WordPress) na conta.
 
 - **Limites do PHP web** (`PROBE_URL` + `PROBE_WEBROOT`): o script cria no docroot um `diag-<32 hex aleatórios>.php` que devolve **só** a SAPI, a versão, os limites de upload e as extensões (nada de `phpinfo()`), lê pela URL e apaga o arquivo na hora (e no `trap` de saída). Depois compara cada valor com o `public/.user.ini`: se tudo bater, o PHP web (FPM/CGI) lê o `.user.ini`; se algum valor for **DIFERENTE**, aplique os valores no **MultiPHP INI Editor** do subdomínio.
 - **mod_security** (`PROBE_URL`): envia um PDF de 10 MB para `/up`. **403/406/413** significa bloqueio antes do PHP. **405/419 prova só que o mod_security deixou passar**: se o corpo passar do `post_max_size`, o PHP descarta o corpo e o Laravel responde 405 do mesmo jeito. Por isso o limite do PHP vem do item anterior, e o PDF de 10 MB de ponta a ponta é validado no staging (aceite).
@@ -51,7 +51,7 @@ Preparação, uma vez só:
 3. **cPanel > MultiPHP Manager:** PHP 8.4 no subdomínio.
 4. **cPanel > MySQL Databases:** banco e usuário de staging, com todos os privilégios só nesse banco.
 5. Por SSH: `mkdir -p ~/apps/envio-nfs-staging/shared` e criar `shared/.env` a partir do `.env.example` com:
-   `APP_ENV=staging`, `APP_DEBUG=false`, `APP_URL=https://nf-staging.agenciavisia.com.br`, `APP_KEY` gerado (`php artisan key:generate --show`), `LOG_LEVEL=info`, `SESSION_DOMAIN=nf-staging.agenciavisia.com.br`, `SESSION_SECURE_COOKIE=true`, `FILESYSTEM_DISK=s3`, `MAIL_MAILER=ses`, além do banco, Google, AWS e SES.
+   `APP_ENV=staging`, `APP_DEBUG=false`, `APP_URL=https://nf-staging.agenciavisia.com.br`, `APP_KEY` gerado (`php artisan key:generate --show`), `LOG_LEVEL=info`, `SESSION_DOMAIN=nf-staging.agenciavisia.com.br`, `SESSION_SECURE_COOKIE=true`, `FILESYSTEM_DISK=s3`, `MAIL_MAILER=resend`, além do banco, Google, AWS e `RESEND_API_KEY`.
 6. **Chave de deploy:** a privada vai só para o secret `DEPLOY_SSH_KEY` do ambiente no GitHub; a pública fica autorizada em **cPanel > SSH Access**. Como revogar: `docs/runbook.md`, seção 8.
 7. **GitHub > Settings > Environments > `staging`** (mesmos nomes no ambiente `production`, ver `producao.md`):
    - secrets: `DEPLOY_SSH_HOST`, `DEPLOY_SSH_PORT`, `DEPLOY_SSH_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_SSH_KNOWN_HOSTS` (saída de `ssh-keyscan -p PORTA HOST`, conferida com a impressão digital do cPanel);
@@ -126,8 +126,7 @@ Bucket `visia-envio-nfs-staging` em `sa-east-1`:
   - ler, gravar e apagar apenas em `invoices/` (os PDFs da T3, em `invoices/{ano}/{mes}/{uuid}/{arquivo-uuid}.pdf`) e `livewire-tmp/`;
   - ler uma versão específica (`s3:GetObjectVersion`) só em `invoices/`. O download (A8) assina a URL com `VersionId`, e sem essa permissão o S3 devolve 403;
   - não permite `s3:DeleteObjectVersion`: o portal não apaga versões, quem faz isso é o lifecycle;
-  - gravar e ler em `backups/`, sem apagar;
-  - enviar e-mail pelo SES apenas como `nao-responda@agenciavisia.com.br`.
+  - gravar e ler em `backups/`, sem apagar.
 
 Teste do aceite: envie um objeto e confira que `curl -I https://visia-envio-nfs-staging.s3.sa-east-1.amazonaws.com/invoices/<ano>/<mes>/<uuid>/<arquivo>.pdf` devolve **403**, e que a URL assinada do download do fornecedor (com `versionId`) devolve **200**.
 
@@ -140,13 +139,15 @@ aws s3api get-object --bucket visia-envio-nfs-staging --key invoices/<...>.pdf -
 aws s3api delete-object --bucket visia-envio-nfs-staging --key invoices/<...>.pdf --version-id <VersionId>
 ```
 
-## 10. SES
+## 10. E-mail (Resend)
 
-- Identidade de domínio `agenciavisia.com.br` em `sa-east-1`, com **Easy DKIM** (3 CNAMEs no DNS).
-- **SPF:** incluir `include:amazonses.com` no TXT existente do domínio. Não crie um segundo registro SPF.
+Decisão da VISIA (28/12/2026): o e-mail sai pelo **Resend**, não pelo SES. A chave AWS do portal não envia e-mail.
+
+- **Conta Resend** da VISIA. Em **Domains**, adicione `agenciavisia.com.br` e publique no DNS os registros que o Resend mostrar: DKIM (`resend._domainkey`, TXT) e, no subdomínio de envio (`send`), MX e TXT de SPF. Esses registros não mexem no SPF nem no MX do domínio raiz.
 - **DMARC:** `_dmarc.agenciavisia.com.br TXT "v=DMARC1; p=none; rua=mailto:<caixa da VISIA>"` se ainda não existir. Depois de validar, subir para `quarantine`.
-- Opcional, recomendado: **custom MAIL FROM** (`mail.agenciavisia.com.br`) para alinhar o SPF ao DMARC.
-- No `.env`: `MAIL_MAILER=ses`. A conta precisa estar fora do sandbox (I4).
+- **API key** com permissão **Sending access**, restrita ao domínio `agenciavisia.com.br`. Uma chave por ambiente (staging e produção), guardada no Paperclip Secrets.
+- No `.env`: `MAIL_MAILER=resend`, `RESEND_API_KEY=<chave do ambiente>`, `MAIL_FROM_ADDRESS=nao-responda@agenciavisia.com.br`.
+- Teste: `$PHP artisan tinker --execute="Mail::raw('teste', fn (\$m) => \$m->to('<e-mail técnico>')->subject('teste Resend'));"` e confira a entrega em **Resend > Emails**.
 
 ## 11. Conta cPanel compartilhada (decisão da VISIA: opção b)
 
@@ -158,5 +159,5 @@ Mitigações obrigatórias nesta conta:
 2. Código, `.env` e `storage/` fora do `public_html` (seção 3); `shared/.env` com `chmod 600` (o diagnóstico confere).
 3. **`open_basedir` nos outros sites** (MultiPHP INI Editor de cada domínio, limitado ao próprio docroot e `/tmp`). Assim o PHP desses sites não lê `~/apps/`. O diagnóstico mostra o `open_basedir` e o uid do PHP web.
 4. Usuário MySQL exclusivo do portal, com privilégios só no banco dele.
-5. Chaves AWS do portal com a política mínima (seção 9) e rotação depois de qualquer incidente em outro site da conta. O segredo do OAuth Google também é rotacionado nesse caso.
+5. Chaves AWS do portal com a política mínima (seção 9) e rotação depois de qualquer incidente em outro site da conta. O segredo do OAuth Google e a API key do Resend também são rotacionados nesse caso.
 6. WordPress e plugins dos outros sites atualizados; PHP 8.4 só no subdomínio do portal.
