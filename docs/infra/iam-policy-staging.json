@@ -5,7 +5,7 @@
             "Sid": "ListarSoPrefixosDoPortal",
             "Effect": "Allow",
             "Action": "s3:ListBucket",
-            "Resource": "arn:aws:s3:::visia-envio-nfs-staging",
+            "Resource": "arn:aws:s3:::visia-envio-nfs-staging-bucket",
             "Condition": {
                 "StringLike": {
                     "s3:prefix": [
@@ -25,15 +25,15 @@
                 "s3:DeleteObject"
             ],
             "Resource": [
-                "arn:aws:s3:::visia-envio-nfs-staging/invoices/*",
-                "arn:aws:s3:::visia-envio-nfs-staging/livewire-tmp/*"
+                "arn:aws:s3:::visia-envio-nfs-staging-bucket/invoices/*",
+                "arn:aws:s3:::visia-envio-nfs-staging-bucket/livewire-tmp/*"
             ]
         },
         {
             "Sid": "DownloadPorVersaoDosPdfs",
             "Effect": "Allow",
             "Action": "s3:GetObjectVersion",
-            "Resource": "arn:aws:s3:::visia-envio-nfs-staging/invoices/*"
+            "Resource": "arn:aws:s3:::visia-envio-nfs-staging-bucket/invoices/*"
         },
         {
             "Sid": "BackupsSoEscritaELeitura",
@@ -42,7 +42,7 @@
                 "s3:GetObject",
                 "s3:PutObject"
             ],
-            "Resource": "arn:aws:s3:::visia-envio-nfs-staging/backups/*"
+            "Resource": "arn:aws:s3:::visia-envio-nfs-staging-bucket/backups/*"
         }
     ]
 }

@@ -10,7 +10,7 @@ O staging é atualizado sozinho a cada merge na branch `staging` com o CI verde 
 | --- | --- | --- |
 | I6 | SSH por chave na HostGator, subdomínio `nf-staging`, banco MySQL de staging, PHP 8.4 | diagnóstico, deploy, cron |
 | I5 | DNS de `agenciavisia.com.br` | subdomínio, DKIM/SPF/DMARC do Resend |
-| I3 | conta AWS e bucket `visia-envio-nfs-staging` | PDFs e backups |
+| I3 | conta AWS e bucket `visia-envio-nfs-staging-bucket` | PDFs e backups |
 | I4 | ~~SES~~ **Resend** (decisão da VISIA, 28/12/2026): domínio verificado e API key | e-mails |
 | I2 | OAuth Interno no Google Cloud, redirect `https://nf-staging.agenciavisia.com.br/auth/google/callback` | login da equipe |
 
@@ -112,7 +112,7 @@ O `routes/console.php` agenda `queue:work --stop-when-empty --max-time=50 --trie
 
 ## 9. S3 (bucket de staging)
 
-Bucket `visia-envio-nfs-staging` em `sa-east-1`:
+Bucket `visia-envio-nfs-staging-bucket` em `sa-east-1`:
 
 - **Block Public Access:** as quatro opções ligadas. Os objetos só são acessíveis por URL assinada.
 - **Versionamento:** ligado.
@@ -121,22 +121,22 @@ Bucket `visia-envio-nfs-staging` em `sa-east-1`:
 - **Lifecycle:** `docs/infra/s3-lifecycle.json` (o mesmo na produção): `backups/` expira em 30 dias, `livewire-tmp/` em 1 dia e versões antigas (noncurrent) de `invoices/` em 30 dias (regra `versoes-antigas-30-dias`).
   - Por que importa: quando um envio falha depois do upload, a compensação (A5) apaga o PDF com `DeleteObject`. Com o versionamento ligado, isso só cria um *delete marker*. A versão antiga fica no bucket até a regra de 30 dias apagá-la. O usuário do portal **não** tem `s3:DeleteObjectVersion` (decisão do CTO).
   - Regra esperada (filtro `invoices/` ou bucket inteiro): `NoncurrentVersionExpiration: { NoncurrentDays: 30 }`, e uma regra com `Expiration: { ExpiredObjectDeleteMarker: true }` para limpar os *delete markers* que ficarem sozinhos.
-  - Como conferir: `aws s3api get-bucket-lifecycle-configuration --bucket visia-envio-nfs-staging`. A saída precisa ter uma regra `Enabled` cujo `Filter.Prefix` seja `invoices/` ou vazio, com `NoncurrentDays` igual a 30.
+  - Como conferir: `aws s3api get-bucket-lifecycle-configuration --bucket visia-envio-nfs-staging-bucket`. A saída precisa ter uma regra `Enabled` cujo `Filter.Prefix` seja `invoices/` ou vazio, com `NoncurrentDays` igual a 30.
 - **Usuário IAM do portal:** só com a política `docs/infra/iam-policy-staging.json` (troque `<AWS_ACCOUNT_ID>`). Ela permite:
   - ler, gravar e apagar apenas em `invoices/` (os PDFs da T3, em `invoices/{ano}/{mes}/{uuid}/{arquivo-uuid}.pdf`) e `livewire-tmp/`;
   - ler uma versão específica (`s3:GetObjectVersion`) só em `invoices/`. O download (A8) assina a URL com `VersionId`, e sem essa permissão o S3 devolve 403;
   - não permite `s3:DeleteObjectVersion`: o portal não apaga versões, quem faz isso é o lifecycle;
   - gravar e ler em `backups/`, sem apagar.
 
-Teste do aceite: envie um objeto e confira que `curl -I https://visia-envio-nfs-staging.s3.sa-east-1.amazonaws.com/invoices/<ano>/<mes>/<uuid>/<arquivo>.pdf` devolve **403**, e que a URL assinada do download do fornecedor (com `versionId`) devolve **200**.
+Teste do aceite: envie um objeto e confira que `curl -I https://visia-envio-nfs-staging-bucket.s3.sa-east-1.amazonaws.com/invoices/<ano>/<mes>/<uuid>/<arquivo>.pdf` devolve **403**, e que a URL assinada do download do fornecedor (com `versionId`) devolve **200**.
 
 Depois de trocar a política, teste com as chaves do portal (não com um admin):
 
 ```bash
 # precisa baixar o arquivo (GetObjectVersion liberado em invoices/)
-aws s3api get-object --bucket visia-envio-nfs-staging --key invoices/<...>.pdf --version-id <VersionId> /tmp/x.pdf
+aws s3api get-object --bucket visia-envio-nfs-staging-bucket --key invoices/<...>.pdf --version-id <VersionId> /tmp/x.pdf
 # precisa dar AccessDenied (sem DeleteObjectVersion)
-aws s3api delete-object --bucket visia-envio-nfs-staging --key invoices/<...>.pdf --version-id <VersionId>
+aws s3api delete-object --bucket visia-envio-nfs-staging-bucket --key invoices/<...>.pdf --version-id <VersionId>
 ```
 
 ## 10. E-mail (Resend)

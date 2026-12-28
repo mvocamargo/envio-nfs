@@ -114,21 +114,21 @@ it('limita a política IAM do staging ao bucket e aos prefixos', function () {
     expect($statements->pluck('Effect')->unique()->all())->toBe(['Allow'])
         // nada de curingas em ações nem em recursos de objeto
         ->and($actions->filter(fn (string $a) => str_contains($a, '*'))->all())->toBe([])
-        ->and($resources)->toContain('arn:aws:s3:::visia-envio-nfs-staging/backups/*');
+        ->and($resources)->toContain('arn:aws:s3:::visia-envio-nfs-staging-bucket/backups/*');
 
     expect($resources->filter(fn (string $r) => str_starts_with($r, 'arn:aws:s3:::'))->values()->all())
-        ->each->toMatch('#^arn:aws:s3:::visia-envio-nfs-staging(/(invoices|livewire-tmp|backups)/\*)?$#');
+        ->each->toMatch('#^arn:aws:s3:::visia-envio-nfs-staging-bucket(/(invoices|livewire-tmp|backups)/\*)?$#');
 
-    $backups = $statements->filter(fn (array $s) => in_array('arn:aws:s3:::visia-envio-nfs-staging/backups/*', (array) $s['Resource'], true));
+    $backups = $statements->filter(fn (array $s) => in_array('arn:aws:s3:::visia-envio-nfs-staging-bucket/backups/*', (array) $s['Resource'], true));
     expect($backups->flatMap(fn (array $s) => (array) $s['Action'])->all())->not->toContain('s3:DeleteObject');
 
     // PDFs da T3 em invoices/ (FATURAMENTO_PREFIXO padrão; decisão do CTO na VIS-20)
-    expect($resources)->toContain('arn:aws:s3:::visia-envio-nfs-staging/invoices/*');
+    expect($resources)->toContain('arn:aws:s3:::visia-envio-nfs-staging-bucket/invoices/*');
 
     // o download assina com VersionId: GetObjectVersion só em invoices/; o portal nunca apaga versões
     $porVersao = $statements->filter(fn (array $s) => in_array('s3:GetObjectVersion', (array) $s['Action'], true));
     expect($porVersao->flatMap(fn (array $s) => (array) $s['Resource'])->unique()->values()->all())
-        ->toBe(['arn:aws:s3:::visia-envio-nfs-staging/invoices/*'])
+        ->toBe(['arn:aws:s3:::visia-envio-nfs-staging-bucket/invoices/*'])
         ->and($actions->all())->not->toContain('s3:DeleteObjectVersion');
 
     // e-mail vai pelo Resend (decisão da VISIA em 28/12/2026): a chave AWS não envia e-mail
