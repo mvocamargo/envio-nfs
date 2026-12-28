@@ -52,15 +52,15 @@ Preparação, uma vez só:
 4. **cPanel > MySQL Databases:** banco e usuário de staging, com todos os privilégios só nesse banco.
 5. Por SSH: `mkdir -p ~/apps/envio-nfs-staging/shared` e criar `shared/.env` a partir do `.env.example` com:
    `APP_ENV=staging`, `APP_DEBUG=false`, `APP_URL=https://nf-staging.agenciavisia.com.br`, `APP_KEY` gerado (`php artisan key:generate --show`), `LOG_LEVEL=info`, `SESSION_DOMAIN=nf-staging.agenciavisia.com.br`, `SESSION_SECURE_COOKIE=true`, `FILESYSTEM_DISK=s3`, `MAIL_MAILER=ses`, além do banco, Google, AWS e SES.
-6. **Chave exclusiva de deploy:** `ssh-keygen -t ed25519 -C deploy-envio-nfs-staging -f deploy_staging` fora do repositório. A pública vai em **cPanel > SSH Access** (autorizada). A privada vai só para o secret `STAGING_SSH_KEY` do GitHub.
-7. **GitHub > Settings > Environments > `staging`:**
-   - secrets: `STAGING_SSH_HOST`, `STAGING_SSH_PORT`, `STAGING_SSH_USER`, `STAGING_SSH_KEY`, `STAGING_SSH_KNOWN_HOSTS` (saída de `ssh-keyscan -p PORTA HOST`, conferida com a impressão digital do cPanel);
-   - variáveis: `STAGING_APP_DIR` (caminho absoluto do APP_DIR) e `STAGING_PHP_BIN` (ex.: `/opt/cpanel/ea-php84/root/usr/bin/php`, conforme o diagnóstico).
+6. **Chave de deploy:** a privada vai só para o secret `DEPLOY_SSH_KEY` do ambiente no GitHub; a pública fica autorizada em **cPanel > SSH Access**. Como revogar: `docs/runbook.md`, seção 8.
+7. **GitHub > Settings > Environments > `staging`** (mesmos nomes no ambiente `production`, ver `producao.md`):
+   - secrets: `DEPLOY_SSH_HOST`, `DEPLOY_SSH_PORT`, `DEPLOY_SSH_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_SSH_KNOWN_HOSTS` (saída de `ssh-keyscan -p PORTA HOST`, conferida com a impressão digital do cPanel);
+   - variáveis: `APP_DIR` (caminho absoluto do APP_DIR) e `PHP_BIN` (`/opt/cpanel/ea-php84/root/usr/bin/php`, conforme o diagnóstico).
 8. **GitHub > Settings > Variables (repositório):** `STAGING_DEPLOY_ENABLED=true`. Antes disso o job de deploy é pulado.
 
 ## 4. Deploy automático
 
-A cada merge em `main`, quando o CI termina verde, o workflow **Deploy staging**:
+A cada merge em `main`, quando o CI termina verde, o workflow **Deploy staging** chama o deploy reutilizável (`deploy.yml`, o mesmo da produção). Todo o SSH passa por **uma única conexão** multiplexada (`ControlMaster`), por causa do firewall da HostGator. O deploy:
 
 1. faz checkout do SHA que passou no CI;
 2. roda `composer install --no-dev --optimize-autoloader` e `npm ci && npm run build`;
@@ -118,7 +118,7 @@ Bucket `visia-envio-nfs-staging` em `sa-east-1`:
 - **Versionamento:** ligado.
 - **Criptografia padrão:** SSE-S3 (AES-256).
 - **Bucket policy:** `docs/infra/s3-bucket-policy-staging.json`. Ela nega acesso sem TLS e nega apagar `backups/` para qualquer um que não seja a conta raiz.
-- **Lifecycle:** `livewire-tmp/` expira em 1 dia; versões antigas (noncurrent) de `invoices/` expiram em 30 dias; a retenção de `backups/` é definida na T6b.
+- **Lifecycle:** `docs/infra/s3-lifecycle.json` (o mesmo na produção): `backups/` expira em 30 dias, `livewire-tmp/` em 1 dia e versões antigas (noncurrent) de `invoices/` em 30 dias (regra `versoes-antigas-30-dias`).
   - Por que importa: quando um envio falha depois do upload, a compensação (A5) apaga o PDF com `DeleteObject`. Com o versionamento ligado, isso só cria um *delete marker*. A versão antiga fica no bucket até a regra de 30 dias apagá-la. O usuário do portal **não** tem `s3:DeleteObjectVersion` (decisão do CTO).
   - Regra esperada (filtro `invoices/` ou bucket inteiro): `NoncurrentVersionExpiration: { NoncurrentDays: 30 }`, e uma regra com `Expiration: { ExpiredObjectDeleteMarker: true }` para limpar os *delete markers* que ficarem sozinhos.
   - Como conferir: `aws s3api get-bucket-lifecycle-configuration --bucket visia-envio-nfs-staging`. A saída precisa ter uma regra `Enabled` cujo `Filter.Prefix` seja `invoices/` ou vazio, com `NoncurrentDays` igual a 30.

@@ -1,0 +1,159 @@
+name: Deploy (reutilizável)
+
+# Publica um SHA na HostGator (staging ou produção). Chamado por
+# deploy-staging.yml e deploy-production.yml; não roda sozinho.
+# Passo a passo, configuração e rollback: docs/runbook.md e docs/infra/staging.md.
+#
+# Cada ambiente do GitHub (Settings > Environments) tem os mesmos nomes:
+#   secrets:   DEPLOY_SSH_HOST, DEPLOY_SSH_PORT, DEPLOY_SSH_USER, DEPLOY_SSH_KEY,
+#              DEPLOY_SSH_KNOWN_HOSTS
+#   variáveis: APP_DIR (caminho absoluto), PHP_BIN (ex.: /opt/cpanel/ea-php84/root/usr/bin/php)
+#
+# Todo o SSH do deploy passa por UMA conexão multiplexada (ControlMaster): o
+# firewall da HostGator bloqueia o IP depois de várias conexões seguidas.
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: staging ou production
+        required: true
+        type: string
+      app_url:
+        required: true
+        type: string
+      sha:
+        description: commit a publicar
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Publicar (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ inputs.app_url }}
+
+    env:
+      DEPLOY_SHA: ${{ inputs.sha }}
+      APP_DIR: ${{ vars.APP_DIR }}
+      PHP_BIN: ${{ vars.PHP_BIN }}
+      APP_URL: ${{ inputs.app_url }}
+      DEPLOY_ENV: ${{ inputs.environment }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+
+      - name: Configurar PHP 8.4
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: bcmath, intl, mbstring, pdo_mysql, zip
+          coverage: none
+          tools: composer:v2
+
+      - name: Instalar dependências PHP (sem dev)
+        run: composer install --no-dev --no-interaction --no-progress --prefer-dist --optimize-autoloader
+
+      - name: Configurar Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Compilar assets
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Montar o pacote da release
+        run: |
+          RELEASE="$(date -u +%Y%m%d%H%M%S)-${DEPLOY_SHA::7}"
+          echo "RELEASE=$RELEASE" >> "$GITHUB_ENV"
+          echo "$DEPLOY_SHA" > REVISION
+          # Fica fora do pacote: código de dev, segredos locais e o que vem do shared/.
+          rm -rf node_modules tests .git .github .env storage public/storage public/hot
+
+      - name: Configurar a chave de deploy
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host hostgator
+            HostName ${{ secrets.DEPLOY_SSH_HOST }}
+            Port ${{ secrets.DEPLOY_SSH_PORT }}
+            User ${{ secrets.DEPLOY_SSH_USER }}
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ControlMaster auto
+            ControlPath ~/.ssh/cm-%C
+            ControlPersist 10m
+            ServerAliveInterval 30
+          EOF
+          # Abre a conexão única; os passos seguintes (rsync incluso) a reutilizam.
+          ssh -fN hostgator
+
+      - name: Enviar a release (rsync)
+        run: |
+          ssh hostgator "mkdir -p '$APP_DIR/releases/$RELEASE'"
+          # --link-dest reaproveita por hard link os arquivos iguais aos da release
+          # atual: o deploy fica rápido e não gasta inodes da conta.
+          LINK_DEST=()
+          if ssh hostgator "test -d '$APP_DIR/current/'"; then LINK_DEST=(--link-dest="$APP_DIR/current/"); fi
+          rsync -az --delete "${LINK_DEST[@]}" ./ "hostgator:$APP_DIR/releases/$RELEASE/"
+
+      - name: Guardar a release atual (para o rollback automático)
+        run: |
+          PREVIOUS_RELEASE="$(ssh hostgator "readlink '$APP_DIR/current' 2>/dev/null || true")"
+          PREVIOUS_RELEASE="${PREVIOUS_RELEASE##*/}"
+          echo "PREVIOUS_RELEASE=$PREVIOUS_RELEASE" >> "$GITHUB_ENV"
+          echo "release atual: ${PREVIOUS_RELEASE:-nenhuma (primeiro deploy)}"
+
+      - name: Ativar a release (migrate, optimize, troca do link)
+        run: ssh hostgator "bash '$APP_DIR/releases/$RELEASE/scripts/deploy/activate-release.sh' '$APP_DIR' '$RELEASE' '$PHP_BIN'"
+
+      - name: Verificar /up
+        run: |
+          for _ in 1 2 3 4 5; do
+            if curl -fsS --max-time 10 "$APP_URL/up" > /dev/null; then echo "$DEPLOY_ENV ok ($DEPLOY_SHA)"; exit 0; fi
+            sleep 5
+          done
+          echo "::error::$APP_URL/up não respondeu 200. O próximo passo faz o rollback automático (docs/infra/staging.md, seção 5)."
+          exit 1
+
+      # Se algo falhou depois da troca do link (ex.: /up sem 200), volta o
+      # current para a release anterior. Não desfaz migrações (ver
+      # docs/infra/staging.md, seção 5). Se a falha foi antes da troca, o
+      # current ainda aponta para a release anterior e nada é feito.
+      - name: Rollback automático
+        if: failure() && env.RELEASE != '' && env.PREVIOUS_RELEASE != ''
+        run: |
+          ACTIVE="$(ssh hostgator "readlink '$APP_DIR/current' 2>/dev/null || true")"
+          if [ "${ACTIVE##*/}" != "$RELEASE" ]; then
+            echo "current não aponta para $RELEASE (aponta para '${ACTIVE##*/}'): link não foi trocado, rollback desnecessário."
+            exit 0
+          fi
+          echo "::warning::Rollback automático: $RELEASE -> $PREVIOUS_RELEASE (migrações NÃO são desfeitas)."
+          ssh hostgator "bash '$APP_DIR/releases/$RELEASE/scripts/deploy/rollback.sh' '$APP_DIR' '$PREVIOUS_RELEASE' '$PHP_BIN'"
+          curl -fsS --max-time 10 "$APP_URL/up" > /dev/null && echo "$DEPLOY_ENV voltou para $PREVIOUS_RELEASE e /up responde 200"
+
+      - name: Fechar a conexão e remover a chave
+        if: always()
+        run: |
+          ssh -O exit hostgator 2>/dev/null || true
+          rm -f ~/.ssh/deploy_key

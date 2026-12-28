@@ -1,0 +1,32 @@
+{
+    "Rules": [
+        {
+            "ID": "backups-30-dias",
+            "Status": "Enabled",
+            "Filter": { "Prefix": "backups/" },
+            "Expiration": { "Days": 30 },
+            "NoncurrentVersionExpiration": { "NoncurrentDays": 1 },
+            "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 }
+        },
+        {
+            "ID": "livewire-tmp-1-dia",
+            "Status": "Enabled",
+            "Filter": { "Prefix": "livewire-tmp/" },
+            "Expiration": { "Days": 1 },
+            "NoncurrentVersionExpiration": { "NoncurrentDays": 1 }
+        },
+        {
+            "ID": "versoes-antigas-30-dias",
+            "Status": "Enabled",
+            "Filter": { "Prefix": "envios/" },
+            "NoncurrentVersionExpiration": { "NoncurrentDays": 30 },
+            "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 }
+        },
+        {
+            "ID": "limpar-marcadores-de-exclusao",
+            "Status": "Enabled",
+            "Filter": { "Prefix": "" },
+            "Expiration": { "ExpiredObjectDeleteMarker": true }
+        }
+    ]
+}
