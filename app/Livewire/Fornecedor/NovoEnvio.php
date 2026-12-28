@@ -101,6 +101,13 @@ class NovoEnvio extends Component
      */
     public function confirmar(RegistroDeEnvios $registro): void
     {
+        // Só grava a partir do resumo: um cliente forjado não pula a revisão.
+        if ($this->etapa !== 'resumo') {
+            throw ValidationException::withMessages([
+                'envio' => 'Revise os dados no resumo antes de confirmar o envio.',
+            ]);
+        }
+
         $notas = $this->validar();
         $user = $this->usuario();
 
