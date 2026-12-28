@@ -106,6 +106,17 @@ A área do fornecedor só aceita login com Google (Socialite). Não existem rota
 - **Rate limit:** 10 requisições por minuto por IP nas rotas `auth/google/*` (limiter `login-google`).
 - **Testes:** usam um Socialite simulado; o OAuth real só entra no staging (T6a). Para testar localmente com o Google, preencha `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` e `GOOGLE_REDIRECT_URI` no `.env`.
 
+## Empresa do fornecedor e aviso de privacidade
+
+Fluxo do primeiro acesso: login → **aviso de privacidade** (`/fornecedor/privacidade`) → **dados da empresa** (`/fornecedor/empresa/nova`) → área do fornecedor. Os middlewares `aviso-privacidade` e `empresa` garantem a ordem em todas as rotas da área.
+
+- **CNPJ** numérico ou alfanumérico (`App\Support\Cnpj`): gravado sem máscara, em maiúsculas, único. Pode ser trocado em "Minha empresa" (`/fornecedor/empresa`); a troca gera a auditoria `company.cnpj_changed`.
+- **Bancos**: lista versionada em `database/data/bancos.php` (COMPE + ISPB). O campo aceita a opção da lista, o código ou um nome livre.
+- **Chave Pix** validada pelo tipo (`App\Enums\PixKeyType`). Agência, conta e chave Pix são gravadas criptografadas com a `APP_KEY`.
+- **Declaração de titularidade**: texto e versão em `resources/legal/declaracao-titularidade.md`. É exigida no primeiro preenchimento e sempre que mudam CNPJ, banco, agência, conta, tipo de conta ou Pix.
+- **Histórico**: toda edição grava `company_changes` (campos alterados, antes/depois criptografados, autor, data e IP).
+- **Aviso de privacidade**: texto em `resources/legal/aviso-privacidade.md`. Para publicar um texto novo, troque o texto **e** a `versao:` do cabeçalho; todos os fornecedores terão de aceitar de novo. A tela pode ser desligada com `FATURAMENTO_AVISO_PRIVACIDADE_ATIVO=false`.
+
 ## Auditoria
 
 Toda ação relevante deve ser registrada na tabela `audit_logs` (somente inserção: o model impede update e delete):

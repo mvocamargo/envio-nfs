@@ -28,4 +28,31 @@ return [
 
     'dominio_permitido' => env('FATURAMENTO_DOMINIO_PERMITIDO', 'agenciavisia.com.br'),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Aviso de privacidade (H3)
+    |--------------------------------------------------------------------------
+    |
+    | Texto versionado em resources/legal/aviso-privacidade.md. Quando ligado,
+    | o fornecedor precisa aceitar a versão atual antes de usar o portal; uma
+    | nova versão do texto pede novo aceite. Pode ser desligado se o texto
+    | definitivo atrasar.
+    |
+    */
+
+    'aviso_privacidade' => [
+        'ativo' => (bool) env('FATURAMENTO_AVISO_PRIVACIDADE_ATIVO', true),
+        'arquivo' => resource_path('legal/aviso-privacidade.md'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Declaração de titularidade da conta (A16)
+    |--------------------------------------------------------------------------
+    */
+
+    'declaracao_titularidade' => [
+        'arquivo' => resource_path('legal/declaracao-titularidade.md'),
+    ],
+
 ];

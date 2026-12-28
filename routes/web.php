@@ -2,6 +2,8 @@
 
 use App\Http\Controllers\Auth\GoogleController;
 use App\Http\Controllers\Auth\SessaoController;
+use App\Http\Controllers\Fornecedor\AvisoPrivacidadeController;
+use App\Http\Controllers\Fornecedor\EmpresaController;
 use Illuminate\Support\Facades\Route;
 
 Route::view('/', 'home')->name('home');
@@ -22,5 +24,22 @@ Route::middleware('guest')->group(function () {
 Route::middleware('auth')->group(function () {
     Route::post('/logout', [SessaoController::class, 'destroy'])->name('logout');
 
-    Route::view('/fornecedor', 'fornecedor.inicio')->name('fornecedor.inicio');
+    Route::prefix('fornecedor')->name('fornecedor.')->group(function () {
+        // 1º passo: aviso de privacidade (H3).
+        Route::get('/privacidade', [AvisoPrivacidadeController::class, 'show'])->name('privacidade.show');
+        Route::post('/privacidade', [AvisoPrivacidadeController::class, 'aceitar'])->name('privacidade.aceitar');
+
+        Route::middleware('aviso-privacidade')->group(function () {
+            // 2º passo: dados da empresa.
+            Route::get('/empresa/nova', [EmpresaController::class, 'create'])->name('empresa.create');
+            Route::post('/empresa/nova', [EmpresaController::class, 'store'])->name('empresa.store');
+
+            // Demais telas: exigem a empresa preenchida.
+            Route::middleware('empresa')->group(function () {
+                Route::view('/', 'fornecedor.inicio')->name('inicio');
+                Route::get('/empresa', [EmpresaController::class, 'edit'])->name('empresa.edit');
+                Route::put('/empresa', [EmpresaController::class, 'update'])->name('empresa.update');
+            });
+        });
+    });
 });

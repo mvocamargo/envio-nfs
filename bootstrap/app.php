@@ -1,5 +1,7 @@
 <?php
 
+use App\Http\Middleware\EnsureCompanyRegistered;
+use App\Http\Middleware\EnsurePrivacyNoticeAccepted;
 use App\Http\Middleware\StrictTransportSecurity;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -16,6 +18,10 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->append(StrictTransportSecurity::class);
         $middleware->redirectGuestsTo(fn () => route('login'));
         $middleware->redirectUsersTo(fn () => route('fornecedor.inicio'));
+        $middleware->alias([
+            'aviso-privacidade' => EnsurePrivacyNoticeAccepted::class,
+            'empresa' => EnsureCompanyRegistered::class,
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

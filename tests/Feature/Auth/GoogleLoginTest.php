@@ -214,7 +214,7 @@ describe('sessão e logout', function () {
     it('protege a área do fornecedor', function () {
         get(route('fornecedor.inicio'))->assertRedirect(route('login'));
 
-        $user = User::factory()->create(['name' => 'Maria Fornecedora']);
+        $user = User::factory()->comEmpresa()->create(['name' => 'Maria Fornecedora']);
 
         actingAs($user)->get(route('fornecedor.inicio'))
             ->assertOk()
