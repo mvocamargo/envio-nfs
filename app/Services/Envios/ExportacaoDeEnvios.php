@@ -53,6 +53,11 @@ class ExportacaoDeEnvios
     private const COLUNA_VALOR = 6;
 
     /**
+     * @param  int  $tamanhoDoLote  envios lidos do banco por vez (configurável para o teste)
+     */
+    public function __construct(private readonly int $tamanhoDoLote = 100) {}
+
+    /**
      * @param  Builder<Submission>  $envios  consulta já filtrada (lista do painel)
      */
     public function gerar(Builder $envios, string $formato): ArquivoExportado
@@ -108,6 +113,10 @@ class ExportacaoDeEnvios
         // aqui só os ids importam.
         $ids = (clone $envios)->reorder()->select('submissions.id');
 
+        // lazy() pagina por OFFSET e respeita a ordenação; o id no fim deixa a
+        // ordem total e estável entre os lotes. Não usar lazyById() aqui: ele
+        // pagina por "id > último id" e, com outra ordenação na frente, repete
+        // e pula envios quando o resultado passa de um lote.
         $contagem = 0;
         foreach (Submission::query()
             ->withTrashed()
@@ -115,7 +124,8 @@ class ExportacaoDeEnvios
             ->with('invoices')
             ->orderBy('reference_month')
             ->orderBy('protocol')
-            ->lazyById(100) as $envio) {
+            ->orderBy('id')
+            ->lazy($this->tamanhoDoLote) as $envio) {
             $contagem++;
             foreach ($envio->invoices as $nota) {
                 yield [$contagem, $this->linha($envio, $nota)];

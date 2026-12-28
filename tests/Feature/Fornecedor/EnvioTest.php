@@ -546,6 +546,22 @@ it('o serviço devolve o envio existente para o mesmo token, sem subir arquivos 
         ->and(objetosNoBucket())->toBe(1);
 });
 
+it('reenviar o token de um envio excluído pelo painel não gera erro nem envio novo', function () {
+    $user = fornecedorComEmpresa();
+    $empresa = $user->company;
+    assert($empresa instanceof Company);
+    $notas = [new NotaDoEnvio('1', 1000, [pdf()])];
+    $registro = app(RegistroDeEnvios::class);
+
+    $a = $registro->registrar($user, $empresa, now()->subMonth(), $notas, 'token-excluido');
+    $a->delete();
+    $b = $registro->registrar($user, $empresa, now()->subMonth(), $notas, 'token-excluido');
+
+    expect($b->is($a))->toBeTrue()
+        ->and(Submission::query()->withTrashed()->count())->toBe(1)
+        ->and(objetosNoBucket())->toBe(1);
+});
+
 it('cada abertura do formulário tem um token próprio', function () {
     $user = fornecedorComEmpresa();
     actingAs($user);

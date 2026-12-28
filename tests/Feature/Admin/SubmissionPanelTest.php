@@ -158,6 +158,22 @@ it('busca pelo número de qualquer NF de um envio com várias NFs', function (st
     'com espaço diferente' => ['nf100'],
 ]);
 
+it('trata % e _ da busca como texto, não como curinga', function () {
+    adminNoPainelDeEnvios();
+    $comSimbolo = envioComNotas(['A_1%' => '10.00']);
+    $parecido = envioComNotas(['AB1X' => '10.00']);
+
+    Livewire::test(ListSubmissions::class)
+        ->searchTable('a_1%')
+        ->assertCanSeeTableRecords([$comSimbolo])
+        ->assertCanNotSeeTableRecords([$parecido]);
+
+    Livewire::test(ListSubmissions::class)
+        ->searchTable('%')
+        ->assertCanSeeTableRecords([$comSimbolo])
+        ->assertCanNotSeeTableRecords([$parecido]);
+});
+
 it('filtra por mês de referência', function () {
     adminNoPainelDeEnvios();
     $janeiro = envioComNotas(['1' => '10.00'], ['reference_month' => '2027-01-01']);
@@ -298,6 +314,75 @@ it('exporta CSV com uma linha por NF, respeitando filtros e busca, e audita', fu
     $linhas = lerCsvExportado(ultimaExportacao());
     expect($linhas)->toHaveCount(2)
         ->and($linhas[1][0])->toBe($outroMes->protocol);
+});
+
+/**
+ * Envios em que a ordem do protocolo é o inverso da ordem do id (como o
+ * sufixo aleatório do protocolo faz em produção), em dois meses.
+ *
+ * @return array<string, int> número da NF => id do envio
+ */
+function enviosForaDaOrdemDoId(int $quantidade): array
+{
+    $empresa = Company::factory()->create();
+    $notas = [];
+    for ($i = 0; $i < $quantidade; $i++) {
+        $envio = Submission::factory()->for($empresa)->create([
+            'reference_month' => $i % 2 === 0 ? '2027-01-01' : '2027-02-01',
+            'protocol' => sprintf('20270110-%06d', 999999 - $i),
+        ]);
+        // 1 a 3 NFs por envio.
+        for ($p = 1; $p <= $i % 3 + 1; $p++) {
+            $numero = "E{$i}-N{$p}";
+            SubmissionInvoice::factory()->for($envio)->create([
+                'position' => $p,
+                'number' => $numero,
+                'number_normalized' => NumeroNota::normalizar($numero),
+            ]);
+            $notas[$numero] = $envio->id;
+        }
+    }
+
+    return $notas;
+}
+
+it('exporta cada NF exatamente uma vez quando os envios passam de um lote', function () {
+    $notas = enviosForaDaOrdemDoId(23);
+
+    $arquivo = (new ExportacaoDeEnvios(tamanhoDoLote: 4))->gerar(Submission::query(), 'csv');
+
+    $linhas = array_slice(lerCsvExportado($arquivo->path), 1);
+    $numeros = array_column($linhas, 5);
+    expect($numeros)->toHaveCount(count($notas))
+        ->and(array_unique($numeros))->toHaveCount(count($notas))
+        ->and(collect($numeros)->sort()->values()->all())->toBe(collect(array_keys($notas))->sort()->values()->all())
+        ->and($arquivo->notas)->toBe(SubmissionInvoice::query()->count())
+        ->and($arquivo->envios)->toBe(Submission::query()->count());
+
+    // Ordem: mês de referência, protocolo, posição da NF.
+    $chaves = array_map(fn (array $l): string => substr($l[1], 3).substr($l[1], 0, 2).$l[0], $linhas);
+    $ordenadas = $chaves;
+    sort($ordenadas);
+    expect($chaves)->toBe($ordenadas);
+});
+
+it('exporta pelo painel mais de 100 envios sem repetir nem perder NF', function () {
+    adminNoPainelDeEnvios();
+    $notas = enviosForaDaOrdemDoId(110);
+
+    Livewire::test(ListSubmissions::class)
+        ->callAction(TestAction::make('exportar')->table(), ['formato' => 'csv'])
+        ->assertHasNoActionErrors();
+
+    $numeros = array_column(array_slice(lerCsvExportado(ultimaExportacao()), 1), 5);
+    expect($numeros)->toHaveCount(count($notas))
+        ->and(array_unique($numeros))->toHaveCount(count($notas));
+
+    $registro = AuditLog::query()->where('action', 'submission.exported')->sole();
+    expect($registro->metadata)->toMatchArray([
+        'envios' => Submission::query()->count(),
+        'notas' => SubmissionInvoice::query()->count(),
+    ]);
 });
 
 it('exporta XLSX com o valor como número', function () {

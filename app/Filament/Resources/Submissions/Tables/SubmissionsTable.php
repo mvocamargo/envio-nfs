@@ -141,9 +141,18 @@ class SubmissionsTable
 
         $numero = NumeroNota::normalizar($termo);
 
+        // % e _ digitados valem como texto, não como curinga do LIKE.
+        $protocolo = self::semCuringa(mb_strtoupper($termo));
+        $numero = self::semCuringa($numero);
+
         return $query->where(fn (Builder $q) => $q
-            ->where('protocol', 'like', '%'.mb_strtoupper($termo).'%')
-            ->orWhereHas('invoices', fn (Builder $nf) => $nf->where('number_normalized', 'like', '%'.$numero.'%')));
+            ->whereRaw("protocol LIKE ? ESCAPE '!'", ['%'.$protocolo.'%'])
+            ->orWhereHas('invoices', fn (Builder $nf) => $nf->whereRaw("number_normalized LIKE ? ESCAPE '!'", ['%'.$numero.'%'])));
+    }
+
+    private static function semCuringa(string $termo): string
+    {
+        return str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $termo);
     }
 
     /**

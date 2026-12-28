@@ -152,7 +152,11 @@ class RegistroDeEnvios
 
     private function doToken(User $user, string $token): ?Submission
     {
+        // Inclui os excluídos pelo painel (soft delete, T5c): o token continua
+        // ocupado na unique (user_id, idempotency_key), e reenviar o mesmo
+        // formulário não pode virar um 500.
         return Submission::query()
+            ->withTrashed()
             ->where('user_id', $user->id)
             ->where('idempotency_key', $token)
             ->first();
