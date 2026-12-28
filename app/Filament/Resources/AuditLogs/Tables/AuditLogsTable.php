@@ -5,6 +5,8 @@ namespace App\Filament\Resources\AuditLogs\Tables;
 use App\Models\Admin;
 use App\Models\AuditLog;
 use App\Models\Company;
+use App\Models\Submission;
+use App\Models\SubmissionFile;
 use App\Models\User;
 use Filament\Forms\Components\DatePicker;
 use Filament\Tables\Columns\TextColumn;
@@ -176,6 +178,8 @@ class AuditLogsTable
             $modelo instanceof Admin => 'Admin · '.$modelo->email,
             $modelo instanceof User => 'Fornecedor · '.$modelo->email,
             $modelo instanceof Company => 'Empresa · '.$modelo->cnpjFormatado(),
+            $modelo instanceof Submission => 'Envio · '.$modelo->protocol,
+            $modelo instanceof SubmissionFile => 'Arquivo · '.$modelo->original_name,
             $modelo !== null => class_basename($modelo).' #'.$modelo->getKey(),
             $tipo !== null => class_basename($tipo).' #'.$id.' (removido)',
             default => null,

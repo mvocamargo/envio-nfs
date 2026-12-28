@@ -30,3 +30,10 @@ Schedule::command('queue:work --stop-when-empty --max-time=50 --tries=3')
 Schedule::command('faturamento:orfaos')
     ->dailyAt('04:30')
     ->withoutOverlapping();
+
+/*
+| Exportações de envios do painel (T5c, A14): o arquivo vale 24 h.
+*/
+Schedule::command('painel:limpar-exportacoes')
+    ->hourly()
+    ->withoutOverlapping();
