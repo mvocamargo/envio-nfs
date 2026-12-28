@@ -1,8 +1,10 @@
 name: CI
 
+# staging: base de todos os PRs (cada push verde publica o staging).
+# main: só a produção (recebe só a promoção staging -> main). Ver docs/runbook.md.
 on:
   push:
-    branches: [main]
+    branches: [staging, main]
   pull_request:
 
 permissions:
@@ -19,15 +21,13 @@ jobs:
 
     strategy:
       fail-fast: false
-      # Após o diagnóstico da T6a, manter só o banco real da HostGator.
+      # Banco real da HostGator (diagnóstico de 28/12/2026): Percona Server
+      # 5.7.44 no servidor e cliente mysql/mysqldump 5.7.
       matrix:
         database:
-          - name: MySQL 8.0
-            image: mysql:8.0
+          - name: MySQL 5.7
+            image: mysql:5.7
             health: mysqladmin ping -h 127.0.0.1 -uroot -proot
-          - name: MariaDB 10.11
-            image: mariadb:10.11
-            health: healthcheck.sh --connect --innodb_initialized
 
     services:
       database:
@@ -35,8 +35,6 @@ jobs:
         env:
           MYSQL_ROOT_PASSWORD: root
           MYSQL_DATABASE: envio_nfs_testing
-          MARIADB_ROOT_PASSWORD: root
-          MARIADB_DATABASE: envio_nfs_testing
         ports:
           - 3306:3306
         options: >-
@@ -107,3 +105,23 @@ jobs:
 
       - name: Pest
         run: php artisan test
+
+      # A12: o dump e a restauração rodam de verdade (mysqldump + mysql do runner)
+      # contra o MySQL 5.7, com o mesmo código usado na HostGator.
+      - name: Backup e restauração de verdade
+        env:
+          BACKUP_DISK: local
+          # cliente 8.x do runner contra servidor 5.7
+          BACKUP_MYSQLDUMP_EXTRA_OPTIONS: --column-statistics=0
+          MYSQL_PWD: root
+        run: |
+          mysqldump --version
+          php artisan migrate --force
+          php artisan backup:database
+          mysql -h 127.0.0.1 -uroot -e 'CREATE DATABASE envio_nfs_restore'
+          php artisan backup:restore --latest --database=envio_nfs_restore
+          tabelas() { mysql -h 127.0.0.1 -uroot -N -e "SELECT table_name FROM information_schema.tables WHERE table_schema = '$1' ORDER BY 1"; }
+          diff <(tabelas envio_nfs_testing) <(tabelas envio_nfs_restore)
+          diff <(mysql -h 127.0.0.1 -uroot -N -e 'SELECT migration FROM envio_nfs_testing.migrations ORDER BY id') \
+               <(mysql -h 127.0.0.1 -uroot -N -e 'SELECT migration FROM envio_nfs_restore.migrations ORDER BY id')
+          echo "restauração confere: $(tabelas envio_nfs_restore | wc -l) tabelas"

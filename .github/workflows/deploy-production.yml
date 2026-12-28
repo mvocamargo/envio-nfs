@@ -1,0 +1,81 @@
+name: Deploy produção
+
+# Publica uma tag (release) em https://nf.agenciavisia.com.br. O deploy em si
+# está em deploy.yml. Passo a passo: docs/runbook.md, seção "Deploy da produção".
+#
+# Travas:
+#   1. só tags vX.Y.Z publicadas como release (ou dispatch informando a tag);
+#   2. o commit da tag precisa estar no `main` e ter o CI verde;
+#   2b. o mesmo código (árvore de arquivos) precisa ter tido um deploy de
+#      staging com sucesso (scripts/deploy/conferir-staging.sh). Senão para
+#      aqui, antes da aprovação;
+#   3. o ambiente `production` do GitHub exige aprovação manual (required
+#      reviewers) antes do job de deploy começar;
+#   4. a variável de repositório PRODUCTION_DEPLOY_ENABLED precisa ser "true".
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag a publicar, por exemplo v0.1.0'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  conferir:
+    name: Conferir a tag
+    if: vars.PRODUCTION_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.tag.outputs.sha }}
+      tag: ${{ steps.tag.outputs.tag }}
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Tag, main e CI
+        id: tag
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::A tag '$TAG' não segue vX.Y.Z."; exit 1
+          fi
+          SHA="$(git rev-parse --verify "refs/tags/$TAG^{commit}")"
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "::error::$TAG ($SHA) não está no main. A produção só recebe o que foi promovido de staging para main."; exit 1
+          fi
+          CI="$(gh run list --workflow ci.yml --commit "$SHA" --event push --status success --limit 1 --json databaseId --jq 'length')"
+          if [ "$CI" != "1" ]; then
+            echo "::error::$SHA não tem o CI verde (push em main)."; exit 1
+          fi
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Mesmo código já publicado no staging
+        env:
+          SHA: ${{ steps.tag.outputs.sha }}
+        run: |
+          STAGING="$(bash scripts/deploy/conferir-staging.sh "$SHA")"
+          echo "$STAGING"
+          {
+            echo "### Produção: $TAG ($SHA) aguardando aprovação"
+            echo "$STAGING"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: conferir
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: production
+      app_url: https://nf.agenciavisia.com.br
+      sha: ${{ needs.conferir.outputs.sha }}
+    secrets: inherit

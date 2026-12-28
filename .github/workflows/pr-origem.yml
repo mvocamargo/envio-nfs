@@ -1,0 +1,55 @@
+name: Origem do PR
+
+# Trava da promoção (VIS-24): o `main` é só a produção e só recebe PR vindo da
+# branch `staging` deste repositório. O job "Origem do PR para main" é check
+# obrigatório na proteção do `main`.
+#
+# Fica fora do ci.yml porque também roda em `edited`: se alguém trocar a base
+# de um PR para `main`, o check roda de novo (sem rodar os testes outra vez).
+# PRs para outras bases passam direto.
+#
+# Transição: enquanto a branch `staging` não existe (antes da virada da VIS-24),
+# a regra só avisa. O PR #6 da VIS-14 é o último que entra direto no main; logo
+# depois do merge dele a `staging` é criada e a regra passa a reprovar.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  origem:
+    name: Origem do PR para main
+    runs-on: ubuntu-latest
+    steps:
+      - name: A branch staging já existe?
+        id: staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # falha da API derruba o job (não libera por engano)
+          BRANCHES="$(gh api "repos/$REPO/branches" --paginate --jq '.[].name')"
+          if grep -qx staging <<< "$BRANCHES"; then echo "existe=true"; else echo "existe=false"; fi >> "$GITHUB_OUTPUT"
+
+      - name: main só recebe a promoção staging -> main
+        env:
+          STAGING_EXISTE: ${{ steps.staging.outputs.existe }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          HEAD: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$BASE" != "main" ]; then
+            echo "PR para '$BASE': sem restrição de origem."; exit 0
+          fi
+          if [ "$HEAD" = "staging" ] && [ "$HEAD_REPO" = "$REPO" ]; then
+            echo "Promoção staging -> main: ok."; exit 0
+          fi
+          if [ "$STAGING_EXISTE" != "true" ]; then
+            echo "::warning::A branch 'staging' ainda não existe (antes da virada da VIS-24): PR direto para main liberado só por isso."; exit 0
+          fi
+          echo "::error::O main só recebe PR vindo de 'staging' ($REPO). Este vem de '$HEAD_REPO:$HEAD'. Troque a base do PR para 'staging' (docs/runbook.md, seção 0)."
+          exit 1

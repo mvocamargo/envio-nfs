@@ -37,3 +37,21 @@ Schedule::command('faturamento:orfaos')
 Schedule::command('painel:limpar-exportacoes')
     ->hourly()
     ->withoutOverlapping();
+
+/*
+|--------------------------------------------------------------------------
+| Backup próprio do banco (A18)
+|--------------------------------------------------------------------------
+|
+| Todo dia às 03:15 (America/Sao_Paulo), só em staging e produção. O dump vai
+| para backups/<ambiente>/ no S3; a retenção de 30 dias é do ciclo de vida do
+| bucket. Falha: log critical + e-mail para BACKUP_ALERT_EMAIL (no comando).
+| Ver docs/runbook.md.
+|
+*/
+
+Schedule::command('backup:database')
+    ->dailyAt('03:15')
+    ->timezone('America/Sao_Paulo')
+    ->environments(['staging', 'production'])
+    ->withoutOverlapping(60);

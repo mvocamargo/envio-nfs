@@ -1,0 +1,48 @@
+{
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Sid": "ListarSoPrefixosDoPortal",
+            "Effect": "Allow",
+            "Action": "s3:ListBucket",
+            "Resource": "arn:aws:s3:::visia-envio-nfs-production",
+            "Condition": {
+                "StringLike": {
+                    "s3:prefix": [
+                        "invoices/*",
+                        "livewire-tmp/*",
+                        "backups/*"
+                    ]
+                }
+            }
+        },
+        {
+            "Sid": "ArquivosDosEnvios",
+            "Effect": "Allow",
+            "Action": [
+                "s3:GetObject",
+                "s3:PutObject",
+                "s3:DeleteObject"
+            ],
+            "Resource": [
+                "arn:aws:s3:::visia-envio-nfs-production/invoices/*",
+                "arn:aws:s3:::visia-envio-nfs-production/livewire-tmp/*"
+            ]
+        },
+        {
+            "Sid": "DownloadPorVersaoDosPdfs",
+            "Effect": "Allow",
+            "Action": "s3:GetObjectVersion",
+            "Resource": "arn:aws:s3:::visia-envio-nfs-production/invoices/*"
+        },
+        {
+            "Sid": "BackupsSoEscritaELeitura",
+            "Effect": "Allow",
+            "Action": [
+                "s3:GetObject",
+                "s3:PutObject"
+            ],
+            "Resource": "arn:aws:s3:::visia-envio-nfs-production/backups/*"
+        }
+    ]
+}

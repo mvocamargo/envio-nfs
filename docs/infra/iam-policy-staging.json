@@ -43,20 +43,6 @@
                 "s3:PutObject"
             ],
             "Resource": "arn:aws:s3:::visia-envio-nfs-staging/backups/*"
-        },
-        {
-            "Sid": "EmailSoDoRemetenteDoPortal",
-            "Effect": "Allow",
-            "Action": [
-                "ses:SendEmail",
-                "ses:SendRawEmail"
-            ],
-            "Resource": "arn:aws:ses:sa-east-1:<AWS_ACCOUNT_ID>:identity/agenciavisia.com.br",
-            "Condition": {
-                "StringEquals": {
-                    "ses:FromAddress": "nao-responda@agenciavisia.com.br"
-                }
-            }
         }
     ]
 }
