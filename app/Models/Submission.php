@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
 
 /**
@@ -30,6 +31,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $user_agent
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
+ * @property Carbon|null $deleted_at
  * @property-read User $user
  * @property-read Company $company
  * @property-read Collection<int, SubmissionInvoice> $invoices
@@ -39,6 +41,9 @@ class Submission extends Model
 {
     /** @use HasFactory<SubmissionFactory> */
     use HasFactory;
+
+    // Exclusão pelo painel é só lógica (T5c); o registro fiscal não some.
+    use SoftDeletes;
 
     /**
      * @var list<string>

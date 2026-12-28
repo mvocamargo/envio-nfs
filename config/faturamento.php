@@ -78,4 +78,21 @@ return [
         'arquivo' => resource_path('legal/declaracao-titularidade.md'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Exportação de envios pelo painel (T5c, A14)
+    |--------------------------------------------------------------------------
+    |
+    | A exportação roda na própria requisição (volume pequeno). O arquivo fica
+    | no disco privado e é apagado pelo `painel:limpar-exportacoes` depois de
+    | `horas_validade` horas.
+    |
+    */
+
+    'exportacoes' => [
+        'disco' => env('FATURAMENTO_EXPORTACOES_DISCO', 'local'),
+        'pasta' => 'exportacoes',
+        'horas_validade' => (int) env('FATURAMENTO_EXPORTACOES_HORAS', 24),
+    ],
+
 ];

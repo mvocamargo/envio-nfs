@@ -66,8 +66,10 @@ class CompaniesTable
     /**
      * Busca por CNPJ com ou sem máscara (inclusive alfanumérico, em qualquer caixa).
      *
-     * @param  Builder<Company>  $query
-     * @return Builder<Company>
+     * @template TBuilder of Builder
+     *
+     * @param  TBuilder  $query
+     * @return TBuilder
      */
     public static function buscarCnpj(Builder $query, string $search): Builder
     {
