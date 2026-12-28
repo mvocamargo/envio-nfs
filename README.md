@@ -70,6 +70,91 @@ vendor/bin/phpstan analyse --memory-limit=1G        # Larastan, nível 6
 php artisan test                                    # Pest
 ```
 
+## Rodar com Docker
+
+Alternativa ao setup acima, só para desenvolvimento e testes locais: sobe o portal completo sem instalar PHP, Composer, Node ou MySQL. Staging e produção continuam na HostGator, sem Docker.
+
+| Serviço | O que faz | Endereço no host |
+| --- | --- | --- |
+| `web` | Nginx (limite de 64 MB por requisição) | <http://localhost:8000> |
+| `app` | PHP 8.4-FPM com as extensões do README e os limites do `public/.user.ini` | — |
+| `queue` | `php artisan queue:work` (e-mails do envio) | — |
+| `scheduler` | `php artisan schedule:work` (órfãos, limpeza das exportações) | — |
+| `vite` | `npm run dev` com HMR | <http://localhost:5173> |
+| `mysql` | MySQL 8.0 com os bancos `envio_nfs` e `envio_nfs_testing` (usuário `envio`, senha `envio`) | `localhost:3306` |
+| `mailpit` | Caixa de entrada de todos os e-mails enviados | <http://localhost:8025> (SMTP na 1025) |
+| `minio` | S3 local para os PDFs (bucket `envio-nfs-local`, com versionamento) | API `minio:9000`, console <http://localhost:9001> |
+| `minio-init` | Cria o bucket e liga o versionamento a cada `up`, e termina | — |
+
+### Pré-requisitos
+
+- **Docker** com Compose v2 (`docker compose version`) e `make`.
+- **Windows:** Docker Desktop com WSL2. Clone o repositório **dentro do WSL** (ex.: `~/projetos/envio-nfs`), não em `C:\` ou `/mnt/c`: pelo `/mnt/c` o bind mount fica muito lento. Rode os comandos no terminal do WSL (`sudo apt install make` se faltar).
+- **Host `minio` apontando para `127.0.0.1`** (uma vez por máquina; ver [URL assinada do MinIO](#url-assinada-do-minio)):
+  - Linux/macOS: `echo '127.0.0.1 minio' | sudo tee -a /etc/hosts`
+  - Windows: adicione `127.0.0.1 minio` em `C:\Windows\System32\drivers\etc\hosts` (Bloco de Notas como administrador) e rode `wsl --shutdown` no PowerShell para o WSL reler o arquivo.
+
+### Primeiro uso
+
+```bash
+git clone https://github.com/mvocamargo/envio-nfs.git && cd envio-nfs
+cp .env.docker.example .env     # opcional: o make setup copia se não houver .env
+make setup                      # imagem, composer install, APP_KEY, npm ci + build, migrações
+make up                         # sobe tudo em segundo plano
+make artisan cmd=admin:create   # primeiro admin do /admin (a senha é pedida no terminal)
+```
+
+O portal fica em <http://localhost:8000> (`/login` para o fornecedor, `/admin` para o painel). O `make setup` não sobrescreve um `APP_KEY` que já exista no `.env`. Para o login do fornecedor com o Google, preencha `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` no seu `.env` (redirect `http://localhost:8000/auth/google/callback`); essas credenciais nunca vão para o repositório.
+
+Sem o `make`, os mesmos passos estão no `Makefile` como comandos `docker compose`. Fora do `make`, exporte `HOST_UID=$(id -u) HOST_GID=$(id -g)` (ou ponha no `.env`) se o seu usuário não for o 1000.
+
+### Dia a dia
+
+| Comando | O que faz |
+| --- | --- |
+| `make up` / `make down` | Sobe / para (os dados do banco e do MinIO ficam nos volumes) |
+| `make ps` / `make logs cmd=queue` | Estado dos serviços / logs de um serviço |
+| `make shell` | Terminal no container `app` |
+| `make artisan cmd="migrate:status"` | Qualquer comando do Artisan |
+| `make composer cmd="require x/y"` / `make npm cmd="run build"` | Composer e npm nos containers |
+| `make fresh` | `migrate:fresh --seed` (apaga os dados de desenvolvimento) |
+| `make restart` | Reinicia os containers, ex.: depois de mudar o `.env` |
+| `make destroy` | Remove containers **e volumes** (banco e bucket zerados; o `minio-init` recria o bucket no próximo `up`) |
+| `make hosts` | Confere se o host `minio` resolve na sua máquina |
+
+### Testes e qualidade no container
+
+O mesmo que o CI roda. Os testes usam o banco `envio_nfs_testing` (definido no `phpunit.xml`), nunca o `envio_nfs`.
+
+```bash
+make pint                    # vendor/bin/pint --test
+make stan                    # vendor/bin/phpstan analyse --memory-limit=1G
+make test                    # php artisan test
+make test cmd="--filter=Envio"
+make qa                      # os três
+```
+
+### URL assinada do MinIO
+
+O download do PDF usa `temporaryUrl` (com `VersionId`): a URL é assinada dentro do container e aberta pelo navegador da sua máquina. O host e a porta fazem parte da assinatura, então têm de ser **iguais nos dois lados**; trocar o host depois de assinar (como faz a opção `temporary_url` do disco `s3`) invalida a URL.
+
+A solução adotada é usar o nome `minio` nos dois lados, sem mudar nada no código nem em staging/produção:
+
+- Dentro dos containers, `AWS_ENDPOINT=http://minio:9000` resolve pelo DNS do Docker para o serviço `minio`.
+- Na sua máquina, a linha `127.0.0.1 minio` no arquivo hosts leva `http://minio:9000` à porta 9000 publicada pelo mesmo serviço.
+
+Por isso a porta da API do MinIO no host tem de continuar **9000** (a mesma de dentro). Sem a linha no hosts, o upload e o resto do portal funcionam; só o download abre "servidor não encontrado". Quem não quiser o MinIO pode usar `FATURAMENTO_DISCO=local` no `.env`.
+
+**Console do MinIO:** <http://localhost:9001>, usuário `envio-local` e senha `envio-local-secret` (`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` do `.env.docker.example`, só para desenvolvimento). Em **Buckets > envio-nfs-local** dá para ver os PDFs e as versões. Na linha de comando: `docker compose exec minio mc ls --versions -r local/envio-nfs-local` (depois de `docker compose exec minio mc alias set local http://localhost:9000 envio-local envio-local-secret`).
+
+As imagens oficiais `minio/minio` e `minio/mc` não estão mais publicadas no Docker Hub nem no quay.io; o `compose.yaml` usa o fork comunitário `pgsty/minio` (mesmo binário AGPL, com console e `mc`), numa versão fixa. Para trocar, defina `MINIO_IMAGE` no `.env`.
+
+### Outros ajustes
+
+- **MariaDB 10.11:** `DB_IMAGE=mariadb:10.11` no `.env`, depois `make destroy` e `make setup` (o volume de um banco não serve para o outro).
+- **Portas ocupadas:** `APP_PORT`, `VITE_PORT`, `FORWARD_DB_PORT`, `FORWARD_MAILPIT_PORT` etc. no `.env` (lista no fim do `.env.docker.example`). Se mudar a `APP_PORT`, mude também o `APP_URL`.
+- **Ajustes só seus** (portas, volumes extras): `compose.override.yaml`, que fica fora do Git.
+
 ## CI
 
 O GitHub Actions (`.github/workflows/ci.yml`) roda em todo PR e push em `staging` e `main`, com PHP 8.4, numa matriz **MySQL 8.0** e **MariaDB 10.11**: Pint, Larastan, migração com rollback e Pest. Depois do diagnóstico da T6a, a matriz fica só com o banco real da HostGator.
