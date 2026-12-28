@@ -90,6 +90,17 @@ function formulario(User $user, array $notas, ?string $mes = null): Testable
 }
 
 /**
+ * Faz o caminho normal: revisa (vai ao resumo) e confirma.
+ *
+ * @param  Testable<NovoEnvio>  $teste
+ * @return Testable<NovoEnvio>
+ */
+function enviar(Testable $teste): Testable
+{
+    return $teste->call('revisar')->call('confirmar');
+}
+
+/**
  * @return array{numero: string, valor: string, arquivos: list<UploadedFile>}
  */
 function nota(string $numero, string $valor = '1.000,00', int $pdfs = 1): array
@@ -151,9 +162,45 @@ it('grava 1 NF com 1 PDF', function () {
     expect(objetosNoBucket())->toBe(1);
 });
 
+it('recusa confirmar fora da etapa de resumo, sem gravar nem subir arquivo', function () {
+    formulario(fornecedorComEmpresa(), [nota('1')])
+        ->assertSet('etapa', 'formulario')
+        ->call('confirmar')
+        ->assertHasErrors(['envio'])
+        ->assertSee('Revise os dados no resumo antes de confirmar o envio.')
+        ->assertSet('etapa', 'formulario')
+        ->assertNoRedirect();
+
+    expect(Submission::query()->count())->toBe(0)
+        ->and(SubmissionFile::query()->count())->toBe(0)
+        ->and(objetosNoBucket())->toBe(0);
+});
+
+it('recusa confirmar depois de voltar do resumo para o formulário', function () {
+    formulario(fornecedorComEmpresa(), [nota('1')])
+        ->call('revisar')->assertSet('etapa', 'resumo')
+        ->call('voltar')
+        ->call('confirmar')
+        ->assertHasErrors(['envio']);
+
+    expect(Submission::query()->count())->toBe(0)
+        ->and(objetosNoBucket())->toBe(0);
+});
+
+it('valida de novo ao confirmar se os dados mudarem depois do resumo', function () {
+    formulario(fornecedorComEmpresa(), [nota('1')])
+        ->call('revisar')->assertSet('etapa', 'resumo')
+        ->set('notas.0.valor', '0,00')
+        ->call('confirmar')
+        ->assertHasErrors(['notas.0.valor'])
+        ->assertSet('etapa', 'formulario');
+
+    expect(Submission::query()->count())->toBe(0)
+        ->and(objetosNoBucket())->toBe(0);
+});
+
 it('grava 5 NFs com 1 PDF cada', function () {
-    formulario(fornecedorComEmpresa(), [nota('1'), nota('2'), nota('3'), nota('4'), nota('5')])
-        ->call('confirmar')->assertHasNoErrors();
+    enviar(formulario(fornecedorComEmpresa(), [nota('1'), nota('2'), nota('3'), nota('4'), nota('5')]))->assertHasNoErrors();
 
     $envio = Submission::query()->sole();
     expect($envio->invoices->pluck('position')->all())->toBe([1, 2, 3, 4, 5])
@@ -163,8 +210,7 @@ it('grava 5 NFs com 1 PDF cada', function () {
 });
 
 it('grava 1 NF com 5 PDFs', function () {
-    formulario(fornecedorComEmpresa(), [nota('NF-77', '10,00', pdfs: 5)])
-        ->call('confirmar')->assertHasNoErrors();
+    enviar(formulario(fornecedorComEmpresa(), [nota('NF-77', '10,00', pdfs: 5)]))->assertHasNoErrors();
 
     $nf = SubmissionInvoice::query()->sole();
     expect($nf->files)->toHaveCount(5)
@@ -173,12 +219,12 @@ it('grava 1 NF com 5 PDFs', function () {
 });
 
 it('o total confere com a soma das NFs', function () {
-    formulario(fornecedorComEmpresa(), [
+    enviar(formulario(fornecedorComEmpresa(), [
         nota('A1', '1.234,56'),
         nota('A2', '0,01'),
         nota('A3', '10.000,00'),
         nota('A4', '999,9'),
-    ])->call('confirmar')->assertHasNoErrors();
+    ]))->assertHasNoErrors();
 
     $envio = Submission::query()->sole();
     $soma = $envio->invoices->sum(fn (SubmissionInvoice $nf) => (int) round((float) $nf->amount * 100));
@@ -212,7 +258,7 @@ it('mostra o resumo com empresa, conta mascarada, NFs, arquivos e total antes de
 it('avisa no resumo se já houve envio no mesmo mês (P4) e se o número de NF já foi enviado (A15)', function () {
     $user = fornecedorComEmpresa();
 
-    formulario($user, [nota('9001')], mes(-2))->call('confirmar')->assertHasNoErrors();
+    enviar(formulario($user, [nota('9001')], mes(-2)))->assertHasNoErrors();
 
     formulario($user, [nota('77')], mes(-3))->call('revisar')
         ->assertDontSee('Você já fez um envio para')
@@ -226,11 +272,11 @@ it('avisa no resumo se já houve envio no mesmo mês (P4) e se o número de NF j
 
 it('o aviso de NF repetida ignora maiúsculas e espaços e não olha outras empresas', function () {
     $user = fornecedorComEmpresa();
-    formulario(fornecedorComEmpresa(), [nota('abc 123')])->call('confirmar')->assertHasNoErrors();
+    enviar(formulario(fornecedorComEmpresa(), [nota('abc 123')]))->assertHasNoErrors();
 
     formulario($user, [nota('ABC123')])->call('revisar')->assertDontSee('A empresa já enviou antes');
 
-    formulario($user, [nota('xyz 9')])->call('confirmar')->assertHasNoErrors();
+    enviar(formulario($user, [nota('xyz 9')]))->assertHasNoErrors();
     formulario($user, [nota('XYZ9')])->call('revisar')->assertSee('A empresa já enviou antes a NF');
 });
 
@@ -249,7 +295,7 @@ it('recusa envio sem nenhum arquivo', function () {
 
 it('recusa 6 arquivos no envio', function () {
     formulario(fornecedorComEmpresa(), [nota('1', pdfs: 3), nota('2', pdfs: 3)])
-        ->call('confirmar')
+        ->call('revisar')
         ->assertHasErrors(['arquivos'])
         ->assertSee('Cada envio pode ter no máximo 5 PDFs no total; este tem 6.');
 
@@ -258,7 +304,7 @@ it('recusa 6 arquivos no envio', function () {
 
 it('recusa NF sem PDF mesmo quando outra NF tem', function () {
     formulario(fornecedorComEmpresa(), [nota('1'), ['numero' => '2', 'valor' => '10,00', 'arquivos' => []]])
-        ->call('confirmar')
+        ->call('revisar')
         ->assertHasErrors(['notas.1.arquivos'])
         ->assertSee('Anexe pelo menos 1 PDF à NF 2.');
 
@@ -273,7 +319,7 @@ it('recusa 6 NFs', function () {
 
     // …e o servidor recusa uma 6ª NF forjada.
     $teste->set('notas.5', ['numero' => '6', 'valor' => '1,00', 'arquivos' => []])
-        ->call('confirmar')
+        ->call('revisar')
         ->assertHasErrors(['notas'])
         ->assertSee('Cada envio pode ter no máximo 5 NFs.');
 
@@ -282,7 +328,7 @@ it('recusa 6 NFs', function () {
 
 it('recusa número de NF repetido no envio, sem diferenciar maiúsculas e espaços', function () {
     formulario(fornecedorComEmpresa(), [nota('ab 12'), nota(' AB12 ')])
-        ->call('confirmar')
+        ->call('revisar')
         ->assertHasErrors(['notas.1.numero'])
         ->assertSee('está repetido neste envio (NF 1 e NF 2)');
 
@@ -291,7 +337,7 @@ it('recusa número de NF repetido no envio, sem diferenciar maiúsculas e espaç
 
 it('recusa valor zero ou negativo', function (string $valor) {
     formulario(fornecedorComEmpresa(), [nota('1', $valor)])
-        ->call('confirmar')
+        ->call('revisar')
         ->assertHasErrors(['notas.0.valor'])
         ->assertSee('O valor da NF 1 precisa ser maior que zero.');
 
@@ -300,7 +346,7 @@ it('recusa valor zero ou negativo', function (string $valor) {
 
 it('recusa valor fora do formato brasileiro', function (string $valor) {
     formulario(fornecedorComEmpresa(), [nota('1', $valor)])
-        ->call('confirmar')
+        ->call('revisar')
         ->assertHasErrors(['notas.0.valor'])
         ->assertSee('O valor da NF 1 não é válido.');
 })->with(['abc', '1.2.3', '10,999', '1,234.56']);
@@ -310,7 +356,7 @@ it('recusa arquivo .pdf falso (outro MIME)', function () {
     $texto = UploadedFile::fake()->createWithContent('nota2.pdf', 'isto não é um PDF');
 
     formulario(fornecedorComEmpresa(), [['numero' => '1', 'valor' => '10,00', 'arquivos' => [$png, $texto]]])
-        ->call('confirmar')
+        ->call('revisar')
         ->assertHasErrors(['notas.0.arquivos.0', 'notas.0.arquivos.1'])
         ->assertSee('O arquivo "nota.pdf" não é um PDF válido.')
         ->assertSee('O arquivo "nota2.pdf" não é um PDF válido.');
@@ -323,7 +369,7 @@ it('recusa arquivo que diz ser PDF mas não começa com %PDF-', function () {
     $arquivo = UploadedFile::fake()->createWithContent('nota.pdf', "lixo\n%PDF-1.4\n%%EOF\n");
 
     formulario(fornecedorComEmpresa(), [['numero' => '1', 'valor' => '10,00', 'arquivos' => [$arquivo]]])
-        ->call('confirmar')
+        ->call('revisar')
         ->assertHasErrors(['notas.0.arquivos.0']);
 
     expect(Submission::query()->count())->toBe(0);
@@ -339,7 +385,7 @@ it('recusa arquivo acima de 10 MB', function () {
         ->assertCount('notas.0.arquivos', 0);
 
     // …e o envio não passa sem PDF.
-    $teste->call('confirmar')->assertHasErrors(['notas.0.arquivos']);
+    $teste->call('revisar')->assertHasErrors(['notas.0.arquivos']);
 
     expect(Submission::query()->count())->toBe(0)->and(objetosNoBucket())->toBe(0);
 });
@@ -361,8 +407,7 @@ it('o upload temporário recusa arquivo que não é PDF, com mensagem clara', fu
 });
 
 it('aceita PDF de exatamente 10 MB', function () {
-    formulario(fornecedorComEmpresa(), [['numero' => '1', 'valor' => '10,00', 'arquivos' => [pdf('limite.pdf', 10 * 1024 * 1024)]]])
-        ->call('confirmar')
+    enviar(formulario(fornecedorComEmpresa(), [['numero' => '1', 'valor' => '10,00', 'arquivos' => [pdf('limite.pdf', 10 * 1024 * 1024)]]]))
         ->assertHasNoErrors();
 
     expect(SubmissionFile::query()->sole()->size)->toBe(10 * 1024 * 1024);
@@ -371,7 +416,7 @@ it('aceita PDF de exatamente 10 MB', function () {
 it('recusa mês de referência futuro ou inválido', function (Closure|string $mes, string $mensagem) {
     $mes = $mes instanceof Closure ? $mes() : $mes;
     formulario(fornecedorComEmpresa(), [nota('1')], $mes)
-        ->call('confirmar')
+        ->call('revisar')
         ->assertHasErrors(['mes'])
         ->assertSee($mensagem);
 
@@ -384,14 +429,14 @@ it('recusa mês de referência futuro ou inválido', function (Closure|string $m
 ]);
 
 it('aceita o mês corrente como referência', function () {
-    formulario(fornecedorComEmpresa(), [nota('1')], mes(0))->call('confirmar')->assertHasNoErrors();
+    enviar(formulario(fornecedorComEmpresa(), [nota('1')], mes(0)))->assertHasNoErrors();
 
     expect(Submission::query()->sole()->reference_month->format('Y-m-d'))->toBe(mes(0).'-01');
 });
 
 it('recusa número de NF com caracteres inválidos', function () {
     formulario(fornecedorComEmpresa(), [nota('<script>')])
-        ->call('confirmar')
+        ->call('revisar')
         ->assertHasErrors(['notas.0.numero']);
 });
 
@@ -402,12 +447,12 @@ it('os limites vêm de config/faturamento.php', function () {
     $teste->call('adicionarNota')->assertCount('notas', 2);
 
     formulario(fornecedorComEmpresa(), [nota('1', pdfs: 3)])
-        ->call('confirmar')
+        ->call('revisar')
         ->assertSee('Cada envio pode ter no máximo 2 PDFs no total; este tem 3.');
 
     config(['faturamento.max_mb_por_pdf' => 1]);
     formulario(fornecedorComEmpresa(), [['numero' => '1', 'valor' => '1,00', 'arquivos' => [pdf('a.pdf', 1024 * 1024 + 1)]]])
-        ->call('confirmar')
+        ->call('revisar')
         ->assertSee('tem mais de 1 MB');
 });
 
@@ -441,7 +486,7 @@ it('falha no S3 no meio do envio não deixa registro nem objeto', function () {
     });
     Storage::set('s3', $falho);
 
-    $teste->call('confirmar')
+    enviar($teste)
         ->assertHasErrors(['envio'])
         ->assertSee('Não foi possível concluir o envio agora e nada foi gravado.')
         ->assertNoRedirect();
@@ -465,7 +510,7 @@ it('falha no banco depois do upload apaga os objetos já enviados', function () 
         }
     });
 
-    $teste->call('confirmar')->assertHasErrors(['envio']);
+    enviar($teste)->assertHasErrors(['envio']);
 
     expect($inseridos)->toBe(2)
         ->and(Submission::query()->count())->toBe(0)
@@ -483,7 +528,7 @@ it('mudar a empresa (inclusive o CNPJ) depois do envio não altera o snapshot', 
     assert($empresa instanceof Company);
     $original = ['cnpj' => $empresa->cnpj, 'legal_name' => $empresa->legal_name, 'account' => $empresa->account, 'pix_key' => $empresa->pix_key];
 
-    formulario($user, [nota('1')])->call('confirmar')->assertHasNoErrors();
+    enviar(formulario($user, [nota('1')]))->assertHasNoErrors();
 
     actingAs($user);
     app(CompanyRegistry::class)->atualizar($empresa, [
@@ -505,7 +550,7 @@ it('mudar a empresa (inclusive o CNPJ) depois do envio não altera o snapshot', 
 
 it('grava o snapshot criptografado no banco', function () {
     $user = fornecedorComEmpresa();
-    formulario($user, [nota('1')])->call('confirmar')->assertHasNoErrors();
+    enviar(formulario($user, [nota('1')]))->assertHasNoErrors();
 
     $bruto = (string) DB::table('submissions')->value('company_snapshot');
 
@@ -519,11 +564,11 @@ it('grava o snapshot criptografado no banco', function () {
 it('o mesmo token de idempotência gera 1 envio só', function () {
     $teste = formulario(fornecedorComEmpresa(), [nota('1'), nota('2')]);
 
-    $teste->call('confirmar')->assertHasNoErrors();
+    enviar($teste)->assertHasNoErrors();
     $primeiro = Submission::query()->sole();
 
     // Duplo clique / reenvio do mesmo formulário.
-    $teste->call('confirmar')->assertHasNoErrors()
+    enviar($teste)->assertHasNoErrors()
         ->assertRedirect(route('fornecedor.envios.show', $primeiro));
 
     expect(Submission::query()->count())->toBe(1)
@@ -584,22 +629,21 @@ it('limita a 10 envios por hora por fornecedor', function () {
     RateLimiter::clear('envios:'.$user->id);
 
     for ($i = 1; $i <= 10; $i++) {
-        formulario($user, [nota("N{$i}")])->call('confirmar')->assertHasNoErrors();
+        enviar(formulario($user, [nota("N{$i}")]))->assertHasNoErrors();
     }
 
-    formulario($user, [nota('N11')])
-        ->call('confirmar')
+    enviar(formulario($user, [nota('N11')]))
         ->assertHasErrors(['envio'])
         ->assertSee('Você fez muitos envios na última hora.');
 
     expect(Submission::query()->count())->toBe(10);
 
     // Outro fornecedor não é afetado.
-    formulario(fornecedorComEmpresa(), [nota('X')])->call('confirmar')->assertHasNoErrors();
+    enviar(formulario(fornecedorComEmpresa(), [nota('X')]))->assertHasNoErrors();
 
     // Depois de 1 hora libera.
     travel(61)->minutes();
-    formulario($user, [nota('N11')])->call('confirmar')->assertHasNoErrors();
+    enviar(formulario($user, [nota('N11')]))->assertHasNoErrors();
 });
 
 it('o botão de confirmar fica desabilitado durante o envio', function () {
@@ -613,7 +657,7 @@ it('o botão de confirmar fica desabilitado durante o envio', function () {
 
 it('mostra a tela de sucesso com o protocolo', function () {
     $user = fornecedorComEmpresa();
-    formulario($user, [nota('1')])->call('confirmar')
+    enviar(formulario($user, [nota('1')]))
         ->assertRedirect(route('fornecedor.envios.show', Submission::query()->sole()));
 
     $envio = Submission::query()->sole();
@@ -627,8 +671,8 @@ it('mostra a tela de sucesso com o protocolo', function () {
 
 it('lista "Meus envios" com NFs, valores e total, só do próprio fornecedor', function () {
     $user = fornecedorComEmpresa();
-    formulario($user, [nota('NF-1', '100,00'), nota('NF-2', '250,25')])->call('confirmar')->assertHasNoErrors();
-    formulario($outro = fornecedorComEmpresa(), [nota('DO-OUTRO', '9,99')])->call('confirmar')->assertHasNoErrors();
+    enviar(formulario($user, [nota('NF-1', '100,00'), nota('NF-2', '250,25')]))->assertHasNoErrors();
+    enviar(formulario($outro = fornecedorComEmpresa(), [nota('DO-OUTRO', '9,99')]))->assertHasNoErrors();
 
     $meu = Submission::query()->where('user_id', $user->id)->sole();
     $alheio = Submission::query()->where('user_id', $outro->id)->sole();
@@ -655,7 +699,7 @@ it('"Meus envios" é somente leitura', function () {
 
 it('baixa o PDF por URL assinada de 5 minutos, como anexo', function () {
     $user = fornecedorComEmpresa();
-    formulario($user, [nota('1')])->call('confirmar')->assertHasNoErrors();
+    enviar(formulario($user, [nota('1')]))->assertHasNoErrors();
     $envio = Submission::query()->sole();
     $arquivo = $envio->files->first();
     assert($arquivo instanceof SubmissionFile);
@@ -680,7 +724,7 @@ it('baixa o PDF por URL assinada de 5 minutos, como anexo', function () {
 
 it('baixa como anexo mesmo quando o nome original tem %, acentos ou travessão', function (string $original, string $esperado) {
     $user = fornecedorComEmpresa();
-    formulario($user, [nota('1')])->call('confirmar')->assertHasNoErrors();
+    enviar(formulario($user, [nota('1')]))->assertHasNoErrors();
     $envio = Submission::query()->sole();
     $arquivo = $envio->files->first();
     assert($arquivo instanceof SubmissionFile);
@@ -720,8 +764,8 @@ it('gera fallback ASCII seguro para qualquer nome de arquivo', function (string 
 it('o fornecedor A não vê nem baixa envio/arquivo do fornecedor B (IDOR)', function () {
     $a = fornecedorComEmpresa();
     $b = fornecedorComEmpresa();
-    formulario($b, [nota('DE-B')])->call('confirmar')->assertHasNoErrors();
-    formulario($a, [nota('DE-A')])->call('confirmar')->assertHasNoErrors();
+    enviar(formulario($b, [nota('DE-B')]))->assertHasNoErrors();
+    enviar(formulario($a, [nota('DE-A')]))->assertHasNoErrors();
 
     $envioB = Submission::query()->where('user_id', $b->id)->sole();
     $arquivoB = $envioB->files->first();
@@ -782,7 +826,7 @@ it('a tela de novo envio abre com 1 NF vazia', function () {
 
 it('o comando lista objetos órfãos antigos e ignora os dos envios e os recentes', function () {
     $user = fornecedorComEmpresa();
-    formulario($user, [nota('1')])->call('confirmar')->assertHasNoErrors();
+    enviar(formulario($user, [nota('1')]))->assertHasNoErrors();
     $gravado = SubmissionFile::query()->sole()->path;
 
     Storage::disk('s3')->put('invoices/2026/12/perdido/velho.pdf', '%PDF-1.4');
