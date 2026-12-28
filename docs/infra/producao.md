@@ -59,8 +59,7 @@ install -m 600 /dev/null ~/apps/envio-nfs-production/shared/.env
 **GitHub (admin do repositório):**
 
 1. **Settings > Environments > New environment `production`:**
-   - **Required reviewers:** `mvocamargo` (decisão da VISIA, 28/12/2026). Já configurado pelo Dev 2, junto com a regra de tag `v*`.
-   - **Deployment branches and tags:** *Selected* > regra de tag `v*`.
+   - **Required reviewers:** `mvocamargo` (decisão da VISIA, 28/12/2026). *Prevent self-review* fica **desligado**: com um aprovador só, ele não conseguiria aprovar a release que ele mesmo publicar. Já configurado pelo Dev 2 em 28/12/2026, junto com a regra de tag `v*`.
    - secrets: `DEPLOY_SSH_HOST`, `DEPLOY_SSH_PORT`, `DEPLOY_SSH_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_SSH_KNOWN_HOSTS` (`ssh-keyscan -p PORTA HOST`, conferido com a impressão digital do cPanel);
    - variáveis: `APP_DIR=<HOME da conta>/apps/envio-nfs-production`, `PHP_BIN=/opt/cpanel/ea-php84/root/usr/bin/php`.
 2. **Settings > Variables (repositório):** `PRODUCTION_DEPLOY_ENABLED=true`.

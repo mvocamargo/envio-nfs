@@ -22,7 +22,7 @@ A produção só recebe **tags `vX.Y.Z` que já estão no `main` com o CI verde*
 1. Confira que o staging está bem com o mesmo commit (o staging publica cada merge em `main`).
 2. GitHub > **Releases > Draft a new release**: tag nova `vX.Y.Z` no `main`, notas do que muda, **Publish release**.
 3. O workflow **Deploy produção** confere a tag (formato, `main`, CI) e para em **Waiting for review**.
-4. Um aprovador do ambiente `production` clica em **Review deployments > Approve**.
+4. O aprovador do ambiente `production` (hoje `mvocamargo`) clica em **Review deployments > Approve**.
 5. O deploy envia a release, roda `migrate --force` e `optimize`, troca o link `current`, roda `queue:restart` e confere `/up`. Se o `/up` falhar, o rollback automático volta para a release anterior e o job fica vermelho.
 
 Republicar uma tag que já existe: **Actions > Deploy produção > Run workflow** com a tag.
