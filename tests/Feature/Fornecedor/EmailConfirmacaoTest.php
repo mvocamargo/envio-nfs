@@ -12,7 +12,7 @@ use App\Models\User;
 use App\Services\Envios\NotaDoEnvio;
 use App\Services\Envios\RegistroDeEnvios;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Mail\Transport\SesTransport;
+use Illuminate\Mail\Transport\ResendTransport;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -318,14 +318,12 @@ it('o remetente vem do .env (MAIL_FROM_ADDRESS)', function () {
     expect((new EnvioConfirmado($envio))->hasFrom('outro-remetente@agenciavisia.com.br'))->toBeTrue();
 });
 
-it('o mailer ses usa a API do SES por HTTPS, não SMTP (A18)', function () {
-    config(['services.ses' => ['key' => 'teste', 'secret' => 'teste', 'region' => 'sa-east-1']]);
+it('o mailer resend usa a API do Resend por HTTPS, não SMTP (A18)', function () {
+    // SES substituído pelo Resend (decisão da VISIA em 28/12/2026, VIS-14).
+    config(['services.resend.key' => 're_teste']);
 
-    $transporte = Mail::mailer('ses')->getSymfonyTransport();
-
-    expect($transporte)->toBeInstanceOf(SesTransport::class);
-    $esquema = $transporte instanceof SesTransport ? $transporte->ses()->getEndpoint()->getScheme() : null;
-    expect($esquema)->toBe('https');
+    expect(Mail::mailer('resend')->getSymfonyTransport())->toBeInstanceOf(ResendTransport::class)
+        ->and((string) Mail::mailer('resend')->getSymfonyTransport())->toBe('resend');
 });
 
 // --- Layout (snapshot) ----------------------------------------------------------------
