@@ -123,6 +123,12 @@ A linha do cron (**cPanel > Cron Jobs**), uma por ambiente:
 
 ## 8. Acessos e chaves
 
-- **Chave de deploy** (secret `DEPLOY_SSH_KEY` do ambiente no GitHub). Para revogar: tire a linha da chave em **cPanel > SSH Access > Manage SSH Keys** (ou do `~/.ssh/authorized_keys`), apague o secret no GitHub e gere uma nova chave.
+- **Chave de deploy** (decisão do CTO, 28/12/2026): uma chave **ed25519 exclusiva por ambiente**, sem reaproveitar a do Bitbucket. Assim um vazamento ou uma revogação atinge só este deploy, e não os outros sites da conta.
+  - A privada fica **só** no secret `DEPLOY_SSH_KEY` do ambiente no GitHub (`staging` e `production`); não há cópia em outro lugar.
+  - A pública fica no `~/.ssh/authorized_keys` com o comentário `envio-nfs-staging-github` ou `envio-nfs-production-github`.
+  - Impressões digitais atuais: staging `SHA256:IRRMcnZ3mK90k3Opc+oKJ1jEc2lvoknY0/+b94/WPek`, produção `SHA256:IRFhO5PZG5MVZfCv8qtaVkhzw/38iy7EvSuCLZGORIQ`.
+  - **Revogar:** tire a linha com o comentário do ambiente em **cPanel > SSH Access > Manage SSH Keys** (ou do `~/.ssh/authorized_keys`) e apague o secret no GitHub. A chave do Bitbucket não é afetada.
+  - **Trocar:** `ssh-keygen -t ed25519 -N "" -C envio-nfs-<ambiente>-github -f chave`, adicione `chave.pub` ao `authorized_keys`, grave a privada com `gh secret set DEPLOY_SSH_KEY -e <ambiente> < chave`, tire a linha antiga e apague o arquivo local (`shred -u chave`).
+  - `DEPLOY_SSH_KNOWN_HOSTS` guarda a saída de `ssh-keyscan -p PORTA HOST`. Se a HostGator trocar a chave do servidor, o deploy para com *host key verification failed*: confira a nova impressão digital no cPanel antes de atualizar o secret.
 - **Chaves AWS do portal:** troque em **IAM > Users > Security credentials**, atualize o `shared/.env` e rode `$PHP artisan optimize`. Faça isso depois de qualquer incidente em outro site da conta.
 - **Senha do banco:** troque em **cPanel > MySQL Databases**, atualize o `shared/.env` e rode `$PHP artisan optimize`.
