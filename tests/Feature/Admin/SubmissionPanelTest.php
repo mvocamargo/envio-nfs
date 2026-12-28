@@ -1,9 +1,12 @@
 <?php
 
+use App\Enums\SituacaoEmail;
 use App\Filament\Resources\Submissions\Pages\ListSubmissions;
 use App\Filament\Resources\Submissions\Pages\ViewSubmission;
 use App\Filament\Resources\Submissions\RelationManagers\ArquivosRelationManager;
 use App\Filament\Resources\Submissions\SubmissionResource;
+use App\Jobs\EnviarConfirmacaoDoEnvio;
+use App\Mail\EnvioConfirmado;
 use App\Models\Admin;
 use App\Models\AuditLog;
 use App\Models\Company;
@@ -17,6 +20,8 @@ use App\Support\NumeroNota;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
@@ -503,4 +508,193 @@ it('não tem como criar nem editar um envio', function () {
         ->assertActionDoesNotExist(TestAction::make('edit')->table($envio->files->first()))
         ->assertActionDoesNotExist(TestAction::make('delete')->table($envio->files->first()))
         ->assertActionDoesNotExist(TestAction::make('create')->table());
+});
+
+// --- E-mail de confirmação: reenvio e situação (T5c.1) ---------------------------
+
+it('reenvia o e-mail pelo detalhe com o job da T4 para o envio certo e audita', function () {
+    Bus::fake();
+    $admin = adminNoPainelDeEnvios();
+    $outro = envioComNotas(['9' => '1.00']);
+    $envio = envioComNotas(['1' => '10.00'], ['email_sent_at' => now()->subDay(), 'email_attempts' => 1]);
+
+    Livewire::test(ViewSubmission::class, ['record' => $envio->uuid])
+        ->assertActionVisible('reenviarEmail')
+        ->callAction('reenviarEmail')
+        ->assertHasNoActionErrors()
+        ->assertNotified('E-mail de confirmação na fila para reenvio.');
+
+    Bus::assertDispatchedTimes(EnviarConfirmacaoDoEnvio::class, 1);
+    Bus::assertDispatched(EnviarConfirmacaoDoEnvio::class, fn (EnviarConfirmacaoDoEnvio $job): bool => $job->envio->is($envio) && $job->reenvio === true);
+    Bus::assertNotDispatched(EnviarConfirmacaoDoEnvio::class, fn (EnviarConfirmacaoDoEnvio $job): bool => $job->envio->is($outro));
+
+    $registro = AuditLog::query()->where('action', 'submission.email_resent')->sole();
+    expect($registro->actor_type)->toBe($admin->getMorphClass())
+        ->and($registro->actor_id)->toBe($admin->id)
+        ->and($registro->subject_id)->toBe($envio->id)
+        ->and($registro->metadata)->toEqual([
+            'protocol' => $envio->protocol,
+            'situacao_anterior' => 'enviado',
+            'tentativas_anteriores' => 1,
+        ]);
+});
+
+it('reenvia o e-mail pela linha da lista', function () {
+    Bus::fake();
+    $admin = adminNoPainelDeEnvios();
+    $envio = envioComNotas(['1' => '10.00'], ['email_failed_at' => now(), 'email_attempts' => 3, 'email_last_error' => 'TransportException: timeout']);
+
+    Livewire::test(ListSubmissions::class)
+        ->callAction(TestAction::make('reenviarEmail')->table($envio))
+        ->assertHasNoActionErrors();
+
+    Bus::assertDispatched(EnviarConfirmacaoDoEnvio::class, fn (EnviarConfirmacaoDoEnvio $job): bool => $job->envio->is($envio) && $job->reenvio);
+
+    $registro = AuditLog::query()->where('action', 'submission.email_resent')->sole();
+    expect($registro->actor_id)->toBe($admin->id)
+        ->and($registro->metadata['situacao_anterior'])->toBe('falhou');
+});
+
+it('o reenvio pelo painel manda o e-mail de novo pelo caminho da T4', function () {
+    Mail::fake();
+    adminNoPainelDeEnvios();
+    $envio = envioComNotas(['1' => '10.00'], ['email_sent_at' => now()->subDay(), 'email_attempts' => 1]);
+
+    // Fila "sync" nos testes: o job da T4 roda de verdade.
+    Livewire::test(ViewSubmission::class, ['record' => $envio->uuid])
+        ->callAction('reenviarEmail');
+
+    Mail::assertSent(EnvioConfirmado::class, fn (EnvioConfirmado $mail): bool => $mail->hasTo($envio->user->email));
+    expect($envio->fresh()?->email_attempts)->toBe(2);
+});
+
+it('não oferece nem executa o reenvio para envio excluído', function () {
+    Bus::fake();
+    adminNoPainelDeEnvios();
+    $envio = envioComNotas();
+    $envio->delete();
+
+    expect(SubmissionResource::podeReenviarEmail($envio))->toBeFalse();
+
+    Livewire::test(ListSubmissions::class)
+        ->filterTable('trashed', false)
+        ->assertCanSeeTableRecords([$envio])
+        ->assertActionHidden(TestAction::make('reenviarEmail')->table($envio))
+        // Pedido forjado, como se o botão existisse: o servidor não executa.
+        ->call('mountAction', 'reenviarEmail', [], ['table' => true, 'recordKey' => (string) $envio->getKey()])
+        ->call('callMountedAction');
+
+    Livewire::test(ViewSubmission::class, ['record' => $envio->uuid])
+        ->assertActionHidden('reenviarEmail')
+        ->call('mountAction', 'reenviarEmail')
+        ->call('callMountedAction');
+
+    Bus::assertNotDispatched(EnviarConfirmacaoDoEnvio::class);
+    expect(AuditLog::query()->where('action', 'submission.email_resent')->exists())->toBeFalse();
+});
+
+it('não reenvia se o envio foi excluído depois que o detalhe abriu', function () {
+    Bus::fake();
+    adminNoPainelDeEnvios();
+    $envio = envioComNotas();
+
+    $pagina = Livewire::test(ViewSubmission::class, ['record' => $envio->uuid])
+        ->assertActionVisible('reenviarEmail');
+
+    Submission::query()->whereKey($envio->id)->update(['deleted_at' => now()]);
+
+    $pagina->callAction('reenviarEmail');
+
+    Bus::assertNotDispatched(EnviarConfirmacaoDoEnvio::class);
+    expect(AuditLog::query()->where('action', 'submission.email_resent')->exists())->toBeFalse();
+});
+
+it('não oferece o reenvio para quem não é admin ativo do painel', function () {
+    Bus::fake();
+    $envio = envioComNotas();
+
+    // Fornecedor logado no guard dele: não é admin.
+    actingAs($envio->user);
+    expect(SubmissionResource::podeReenviarEmail($envio))->toBeFalse();
+    get(SubmissionResource::getUrl('view', ['record' => $envio]))->assertRedirect();
+
+    // Admin desativado.
+    $inativo = Admin::factory()->withMfa()->create(['active' => false]);
+    actingAs($inativo, 'admin');
+    expect(SubmissionResource::podeReenviarEmail($envio))->toBeFalse();
+
+    Livewire::test(ViewSubmission::class, ['record' => $envio->uuid])
+        ->assertActionHidden('reenviarEmail')
+        ->call('mountAction', 'reenviarEmail')
+        ->call('callMountedAction');
+
+    Bus::assertNotDispatched(EnviarConfirmacaoDoEnvio::class);
+});
+
+it('mostra a situação do e-mail na lista', function () {
+    adminNoPainelDeEnvios();
+    $enviado = envioComNotas(['1' => '1.00'], ['email_sent_at' => now(), 'email_attempts' => 1]);
+    $falhou = envioComNotas(['2' => '1.00'], ['email_failed_at' => now(), 'email_attempts' => 3, 'email_last_error' => 'Erro']);
+    $reenvioFalhou = envioComNotas(['3' => '1.00'], ['email_sent_at' => now()->subDay(), 'email_failed_at' => now(), 'email_attempts' => 4]);
+    $tentando = envioComNotas(['4' => '1.00'], ['email_attempts' => 1]);
+    $naFila = envioComNotas(['5' => '1.00']);
+
+    Livewire::test(ListSubmissions::class)
+        ->assertTableColumnExists('situacao_email')
+        ->assertTableColumnStateSet('situacao_email', 'enviado', $enviado)
+        ->assertTableColumnFormattedStateSet('situacao_email', 'Enviado', $enviado)
+        ->assertTableColumnStateSet('situacao_email', 'falhou', $falhou)
+        ->assertTableColumnFormattedStateSet('situacao_email', 'Falhou', $falhou)
+        ->assertTableColumnStateSet('situacao_email', 'falhou', $reenvioFalhou)
+        ->assertTableColumnStateSet('situacao_email', 'tentando', $tentando)
+        ->assertTableColumnFormattedStateSet('situacao_email', 'Tentando', $tentando)
+        ->assertTableColumnStateSet('situacao_email', 'na_fila', $naFila)
+        ->assertTableColumnFormattedStateSet('situacao_email', 'Na fila', $naFila);
+});
+
+it('filtra pela situação do e-mail', function (string $situacao, string $esperado) {
+    adminNoPainelDeEnvios();
+    $envios = [
+        'enviado' => envioComNotas(['1' => '1.00'], ['email_sent_at' => now(), 'email_attempts' => 1]),
+        'falhou' => envioComNotas(['2' => '1.00'], ['email_failed_at' => now(), 'email_attempts' => 3]),
+        'reenvio_falhou' => envioComNotas(['3' => '1.00'], ['email_sent_at' => now()->subDay(), 'email_failed_at' => now(), 'email_attempts' => 4]),
+        'reenvio_ok' => envioComNotas(['6' => '1.00'], ['email_sent_at' => now(), 'email_failed_at' => now()->subDay(), 'email_attempts' => 4]),
+        'tentando' => envioComNotas(['4' => '1.00'], ['email_attempts' => 1]),
+        'na_fila' => envioComNotas(['5' => '1.00']),
+    ];
+
+    $grupos = [
+        'enviado' => ['enviado', 'reenvio_ok'],
+        'falhou' => ['falhou', 'reenvio_falhou'],
+        'tentando' => ['tentando'],
+        'na_fila' => ['na_fila'],
+    ];
+    $dentro = array_map(fn (string $chave): Submission => $envios[$chave], $grupos[$esperado]);
+    $fora = array_values(array_diff_key($envios, array_flip($grupos[$esperado])));
+
+    Livewire::test(ListSubmissions::class)
+        ->filterTable('situacao_email', $situacao)
+        ->assertCanSeeTableRecords($dentro)
+        ->assertCanNotSeeTableRecords($fora);
+
+    // A regra do filtro (SQL) é a mesma da coluna (PHP).
+    foreach ($dentro as $envio) {
+        expect(SituacaoEmail::doEnvio($envio)->value)->toBe($esperado);
+    }
+})->with([
+    'enviado' => ['enviado', 'enviado'],
+    'falhou' => ['falhou', 'falhou'],
+    'tentando' => ['tentando', 'tentando'],
+    'na fila' => ['na_fila', 'na_fila'],
+]);
+
+it('mostra no detalhe a situação e o último erro do e-mail', function () {
+    adminNoPainelDeEnvios();
+    $envio = envioComNotas(['1' => '1.00'], ['email_failed_at' => now(), 'email_attempts' => 3, 'email_last_error' => 'TransportException: timeout do SES']);
+
+    get(SubmissionResource::getUrl('view', ['record' => $envio]))
+        ->assertOk()
+        ->assertSee('E-mail de confirmação')
+        ->assertSee('Falhou')
+        ->assertSee('TransportException: timeout do SES');
 });
