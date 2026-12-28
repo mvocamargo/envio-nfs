@@ -28,6 +28,10 @@ use Illuminate\Support\Carbon;
  * @property string $idempotency_key
  * @property string|null $ip_address
  * @property string|null $user_agent
+ * @property Carbon|null $email_sent_at
+ * @property Carbon|null $email_failed_at
+ * @property int $email_attempts
+ * @property string|null $email_last_error
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read User $user
@@ -70,6 +74,9 @@ class Submission extends Model
             'reference_month' => 'date',
             'total_amount' => 'decimal:2',
             'company_snapshot' => 'encrypted:array',
+            'email_sent_at' => 'datetime',
+            'email_failed_at' => 'datetime',
+            'email_attempts' => 'integer',
         ];
     }
 
