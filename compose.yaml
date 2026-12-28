@@ -1,0 +1,157 @@
+# Ambiente Docker de DESENVOLVIMENTO do portal (envio-nfs).
+# Staging e produção continuam na HostGator, sem Docker.
+#
+# Uso: ver "Rodar com Docker" no README (atalhos no Makefile).
+# O Compose lê o .env da raiz para as variáveis ${...} abaixo; o Laravel lê o
+# mesmo arquivo pelo bind mount. Nenhuma variável do .env é injetada nos
+# containers PHP, para o .env continuar sendo a única fonte da aplicação.
+
+name: envio-nfs
+
+x-php: &php
+  build:
+    context: ./docker/php
+    args:
+      UID: ${HOST_UID:-1000}
+      GID: ${HOST_GID:-1000}
+  image: envio-nfs-php:dev
+  volumes:
+    - ./:/var/www/html
+  restart: unless-stopped
+  depends_on:
+    mysql:
+      condition: service_healthy
+    minio-init:
+      condition: service_completed_successfully
+    mailpit:
+      condition: service_started
+
+services:
+  app:
+    <<: *php
+
+  web:
+    image: nginx:1.28-alpine
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    volumes:
+      - ./:/var/www/html:ro
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - app
+    restart: unless-stopped
+
+  queue:
+    <<: *php
+    # Worker permanente. O scheduler também agenda `queue:work --stop-when-empty`
+    # a cada minuto (routes/console.php, para a HostGator); os dois juntos não
+    # processam o mesmo job duas vezes (a fila database trava o registro).
+    command: ["php", "artisan", "queue:work", "--tries=3", "--sleep=1"]
+
+  scheduler:
+    <<: *php
+    command: ["php", "artisan", "schedule:work"]
+
+  vite:
+    image: node:22-bookworm-slim
+    working_dir: /var/www/html
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    init: true
+    environment:
+      # Faz o laravel-vite-plugin escutar em 0.0.0.0 e gravar
+      # http://localhost:5173 em public/hot (é o endereço visto pelo navegador).
+      LARAVEL_SAIL: "1"
+      HOME: /tmp
+      npm_config_cache: /tmp/.npm
+    command: ["npm", "run", "dev"]
+    ports:
+      - "${VITE_PORT:-5173}:5173"
+    volumes:
+      - ./:/var/www/html
+    restart: unless-stopped
+
+  mysql:
+    # MariaDB 10.11: DB_IMAGE=mariadb:10.11 no .env (e `make destroy` antes,
+    # porque o volume de um não serve para o outro).
+    image: ${DB_IMAGE:-mysql:8.0}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      # Credenciais só de desenvolvimento (não são segredos). A imagem do
+      # MariaDB aceita os mesmos nomes MYSQL_*.
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: envio_nfs
+      MYSQL_USER: envio
+      MYSQL_PASSWORD: envio
+    ports:
+      - "${FORWARD_DB_PORT:-3306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # -h 127.0.0.1 força TCP: o servidor temporário da inicialização não
+      # escuta na rede, então o serviço só fica "healthy" depois do init.
+      test:
+        - CMD-SHELL
+        - mysqladmin ping -h 127.0.0.1 -uroot -proot --silent || mariadb-admin ping -h 127.0.0.1 -uroot -proot --silent
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:v1.35
+    ports:
+      - "${FORWARD_MAILPIT_PORT:-8025}:8025"
+      - "${FORWARD_MAILPIT_SMTP_PORT:-1025}:1025"
+    restart: unless-stopped
+
+  minio:
+    # As imagens minio/minio e minio/mc saíram do Docker Hub e do quay.io.
+    # pgsty/minio é o fork comunitário (AGPL) com o mesmo binário, console e
+    # mc; troque por MINIO_IMAGE no .env se a equipe preferir outra origem.
+    image: ${MINIO_IMAGE:-pgsty/minio:RELEASE.2026-08-04T00-00-00Z}
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${AWS_ACCESS_KEY_ID:-envio-local}
+      MINIO_ROOT_PASSWORD: ${AWS_SECRET_ACCESS_KEY:-envio-local-secret}
+    # Mesma porta dentro e fora (9000): a URL assinada usa http://minio:9000
+    # nos dois lados. Ver "URL assinada do MinIO" no README.
+    ports:
+      - "${FORWARD_MINIO_PORT:-9000}:9000"
+      - "${FORWARD_MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  minio-init:
+    # Roda uma vez a cada `up`: cria o bucket e liga o versionamento.
+    # Idempotente (--ignore-existing; "version enable" de novo não muda nada).
+    image: ${MINIO_IMAGE:-pgsty/minio:RELEASE.2026-08-04T00-00-00Z}
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${AWS_ACCESS_KEY_ID:-envio-local}
+      MINIO_ROOT_PASSWORD: ${AWS_SECRET_ACCESS_KEY:-envio-local-secret}
+      BUCKET: ${AWS_BUCKET:-envio-nfs-local}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
+        mc mb --ignore-existing "local/$$BUCKET"
+        mc version enable "local/$$BUCKET"
+        mc version info "local/$$BUCKET"
+    restart: "no"
+
+volumes:
+  mysql-data:
+  minio-data:

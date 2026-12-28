@@ -1,0 +1,16 @@
+# O compose.yaml monta a imagem só com docker/php como contexto, e o código
+# entra por bind mount. Este arquivo protege um `docker build .` na raiz de
+# levar segredos, dependências ou dados locais para a imagem.
+.env
+.env.*
+!.env.example
+!.env.docker.example
+.git
+node_modules
+vendor
+public/build
+public/hot
+storage/app/*
+storage/framework/*
+storage/logs/*
+*.log
