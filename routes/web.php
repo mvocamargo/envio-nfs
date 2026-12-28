@@ -4,6 +4,7 @@ use App\Http\Controllers\Auth\GoogleController;
 use App\Http\Controllers\Auth\SessaoController;
 use App\Http\Controllers\Fornecedor\AvisoPrivacidadeController;
 use App\Http\Controllers\Fornecedor\EmpresaController;
+use App\Http\Controllers\Fornecedor\EnvioController;
 use Illuminate\Support\Facades\Route;
 
 Route::view('/', 'home')->name('home');
@@ -39,6 +40,19 @@ Route::middleware('auth')->group(function () {
                 Route::view('/', 'fornecedor.inicio')->name('inicio');
                 Route::get('/empresa', [EmpresaController::class, 'edit'])->name('empresa.edit');
                 Route::put('/empresa', [EmpresaController::class, 'update'])->name('empresa.update');
+
+                // Envios de faturamento (T3).
+                Route::get('/envios', [EnvioController::class, 'index'])->name('envios.index');
+                Route::get('/envios/novo', [EnvioController::class, 'create'])->name('envios.create');
+                Route::get('/envios/{submission}', [EnvioController::class, 'show'])
+                    ->can('view', 'submission')
+                    ->name('envios.show');
+                Route::get('/envios/{submission}/arquivos/{file}', [EnvioController::class, 'download'])
+                    ->scopeBindings()
+                    ->can('view', 'submission')
+                    ->can('download', 'file')
+                    ->middleware('throttle:60,1')
+                    ->name('envios.arquivos.download');
             });
         });
     });

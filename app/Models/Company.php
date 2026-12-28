@@ -122,6 +122,31 @@ class Company extends Model
         return Cnpj::formatar($this->cnpj);
     }
 
+    /**
+     * Conta com só os 3 últimos caracteres visíveis (ex.: "•••••89-0").
+     */
+    public static function mascarar(string $valor, int $visiveis = 3): string
+    {
+        $tamanho = mb_strlen($valor);
+
+        return $tamanho <= $visiveis
+            ? str_repeat('•', $tamanho)
+            : str_repeat('•', $tamanho - $visiveis).mb_substr($valor, -$visiveis);
+    }
+
+    public function contaMascarada(): string
+    {
+        return self::mascarar($this->account);
+    }
+
+    /**
+     * @return HasMany<Submission, $this>
+     */
+    public function envios(): HasMany
+    {
+        return $this->hasMany(Submission::class);
+    }
+
     public function bancoRotulo(): string
     {
         return $this->bank_code === null ? $this->bank_name : $this->bank_code.' · '.$this->bank_name;
