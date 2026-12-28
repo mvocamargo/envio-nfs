@@ -368,7 +368,7 @@ it('exclui o envio só logicamente, com motivo na auditoria, e permite restaurar
     $registro = AuditLog::query()->where('action', 'submission.deleted')->sole();
     expect($registro->actor_id)->toBe($admin->id)
         ->and($registro->subject_id)->toBe($envio->id)
-        ->and($registro->metadata)->toBe(['protocol' => $envio->protocol, 'motivo' => 'Envio duplicado']);
+        ->and($registro->metadata)->toEqual(['protocol' => $envio->protocol, 'motivo' => 'Envio duplicado']); // toEqual: o MySQL reordena as chaves do JSON
 
     // O fornecedor não vê mais o envio excluído.
     actingAs($envio->user);
