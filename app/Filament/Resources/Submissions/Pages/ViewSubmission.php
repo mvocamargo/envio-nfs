@@ -13,6 +13,7 @@ class ViewSubmission extends ViewRecord
     protected function getHeaderActions(): array
     {
         return [
+            SubmissionsTable::reenviarEmail(),
             SubmissionsTable::excluir(),
             SubmissionsTable::restaurar(),
         ];

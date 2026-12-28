@@ -2,8 +2,11 @@
 
 namespace App\Filament\Resources\Submissions\Tables;
 
+use App\Enums\SituacaoEmail;
 use App\Facades\Audit;
 use App\Filament\Resources\Companies\Tables\CompaniesTable;
+use App\Filament\Resources\Submissions\SubmissionResource;
+use App\Jobs\EnviarConfirmacaoDoEnvio;
 use App\Models\Submission;
 use App\Services\Envios\ExportacaoDeEnvios;
 use App\Support\NumeroNota;
@@ -28,6 +31,7 @@ use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -70,6 +74,13 @@ class SubmissionsTable
                     ->label('Enviado em')
                     ->dateTime('d/m/Y H:i')
                     ->sortable(),
+                TextColumn::make('situacao_email')
+                    ->label('E-mail')
+                    ->state(fn (Submission $record): string => SituacaoEmail::doEnvio($record)->value)
+                    ->formatStateUsing(fn (string $state): string => SituacaoEmail::from($state)->rotulo())
+                    ->badge()
+                    ->color(fn (string $state): string => SituacaoEmail::from($state)->cor())
+                    ->tooltip(fn (Submission $record): ?string => self::resumoEmail($record)),
                 TextColumn::make('deleted_at')
                     ->label('Excluído em')
                     ->dateTime('d/m/Y H:i')
@@ -111,6 +122,12 @@ class SubmissionsTable
                         filled($data['de'] ?? null) ? Indicator::make('Enviado de '.Carbon::parse($data['de'])->format('d/m/Y')) : null,
                         filled($data['ate'] ?? null) ? Indicator::make('Enviado até '.Carbon::parse($data['ate'])->format('d/m/Y')) : null,
                     ]))),
+                SelectFilter::make('situacao_email')
+                    ->label('Situação do e-mail')
+                    ->options(SituacaoEmail::opcoes())
+                    ->query(fn (Builder $query, array $data): Builder => ($situacao = SituacaoEmail::tryFrom((string) ($data['value'] ?? ''))) === null
+                        ? $query
+                        : $situacao->filtrar($query)),
                 TrashedFilter::make()
                     ->label('Envios excluídos'),
             ])
@@ -119,6 +136,7 @@ class SubmissionsTable
             ])
             ->recordActions([
                 ViewAction::make(),
+                self::reenviarEmail(),
                 self::excluir(),
                 self::restaurar(),
             ])
@@ -216,6 +234,64 @@ class SubmissionsTable
 
                 return Storage::disk($arquivo->disco)->download($arquivo->path, $arquivo->nome);
             });
+    }
+
+    /**
+     * Reenvia o e-mail de confirmação pelo job da T4 (`reenvio: true`), o
+     * mesmo caminho do envio original. Pede confirmação, é auditado com o
+     * admin como ator e não existe para envio excluído.
+     */
+    public static function reenviarEmail(): Action
+    {
+        return Action::make('reenviarEmail')
+            ->label('Reenviar e-mail')
+            ->icon(Heroicon::OutlinedEnvelope)
+            ->color('gray')
+            ->requiresConfirmation()
+            ->modalHeading('Reenviar e-mail de confirmação')
+            ->modalDescription(fn (Submission $record): string => 'O e-mail de confirmação do envio '.$record->protocol.' vai de novo para o fornecedor que fez o envio, mesmo que já tenha saído antes.')
+            ->modalSubmitActionLabel('Reenviar')
+            ->visible(fn (Submission $record): bool => SubmissionResource::podeReenviarEmail($record))
+            ->action(function (Submission $record): void {
+                // Relê o envio: ele pode ter sido excluído depois que a página abriu.
+                $record->refresh();
+                abort_unless(SubmissionResource::podeReenviarEmail($record), 403);
+
+                // Antes do dispatch: numa fila `sync` o job roda na hora e muda a situação.
+                $antes = [
+                    'protocol' => $record->protocol,
+                    'situacao_anterior' => SituacaoEmail::doEnvio($record)->value,
+                    'tentativas_anteriores' => $record->email_attempts,
+                ];
+
+                Bus::dispatch(new EnviarConfirmacaoDoEnvio($record, reenvio: true));
+
+                Audit::log('submission.email_resent', $record, $antes, self::admin());
+
+                Notification::make()
+                    ->title('E-mail de confirmação na fila para reenvio.')
+                    ->success()
+                    ->send();
+            });
+    }
+
+    /**
+     * Detalhe da situação do e-mail para o tooltip da coluna.
+     */
+    public static function resumoEmail(Submission $envio): ?string
+    {
+        $partes = [];
+        if ($envio->email_sent_at !== null) {
+            $partes[] = 'Enviado em '.$envio->email_sent_at->timezone(config('app.timezone'))->format('d/m/Y H:i');
+        }
+        if ($envio->email_failed_at !== null) {
+            $partes[] = 'Falhou em '.$envio->email_failed_at->timezone(config('app.timezone'))->format('d/m/Y H:i');
+        }
+        if ($envio->email_attempts > 0) {
+            $partes[] = $envio->email_attempts.' '.($envio->email_attempts === 1 ? 'tentativa' : 'tentativas');
+        }
+
+        return $partes === [] ? null : implode(' · ', $partes);
     }
 
     public static function excluir(): DeleteAction

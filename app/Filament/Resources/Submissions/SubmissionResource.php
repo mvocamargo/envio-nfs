@@ -7,8 +7,10 @@ use App\Filament\Resources\Submissions\Pages\ViewSubmission;
 use App\Filament\Resources\Submissions\RelationManagers\ArquivosRelationManager;
 use App\Filament\Resources\Submissions\Schemas\SubmissionInfolist;
 use App\Filament\Resources\Submissions\Tables\SubmissionsTable;
+use App\Models\Admin;
 use App\Models\Submission;
 use BackedEnum;
+use Filament\Facades\Filament;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
@@ -20,7 +22,8 @@ use UnitEnum;
 
 /**
  * Envios de faturamento no painel (T5c): somente leitura. As únicas ações
- * que alteram algo são o soft delete (e a restauração), auditados.
+ * que alteram algo são o soft delete (e a restauração) e o reenvio do e-mail
+ * de confirmação (T5c.1), todas auditadas.
  *
  * Os modelos Submission* são da T3. A SubmissionPolicy é do fornecedor
  * (`User`); no painel a autorização é decidida aqui: todo admin autenticado
@@ -43,7 +46,7 @@ class SubmissionResource extends Resource
     protected static ?int $navigationSort = 0;
 
     /** Ações permitidas no painel; qualquer outra é negada. */
-    private const ACOES_PERMITIDAS = ['viewAny', 'view', 'delete', 'restore'];
+    private const ACOES_PERMITIDAS = ['viewAny', 'view', 'delete', 'restore', 'reenviarEmail'];
 
     public static function getAuthorizationResponse(string|UnitEnum $action, ?Model $record = null): Response
     {
@@ -57,11 +60,24 @@ class SubmissionResource extends Resource
             return match ($acao) {
                 'delete' => $record->trashed() ? Response::deny() : Response::allow(),
                 'restore' => $record->trashed() ? Response::allow() : Response::deny(),
+                'reenviarEmail' => $record->trashed() ? Response::deny('Envio excluído não reenvia e-mail.') : Response::allow(),
                 default => Response::allow(),
             };
         }
 
         return Response::allow();
+    }
+
+    /**
+     * Reenvio do e-mail: só admin ativo do painel e só para envio não excluído.
+     */
+    public static function podeReenviarEmail(Submission $envio): bool
+    {
+        $admin = Filament::auth()->user();
+
+        return $admin instanceof Admin
+            && $admin->active
+            && static::getAuthorizationResponse('reenviarEmail', $envio)->allowed();
     }
 
     /**

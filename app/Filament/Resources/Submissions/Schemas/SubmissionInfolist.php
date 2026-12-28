@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Submissions\Schemas;
 
 use App\Enums\AccountType;
 use App\Enums\PixKeyType;
+use App\Enums\SituacaoEmail;
 use App\Filament\Resources\Companies\CompanyResource;
 use App\Models\Submission;
 use App\Models\SubmissionInvoice;
@@ -47,6 +48,24 @@ class SubmissionInfolist
                             ->weight('bold'),
                         TextEntry::make('user.email')->label('Enviado por'),
                         TextEntry::make('ip_address')->label('IP')->placeholder('—'),
+                    ]),
+
+                Section::make('E-mail de confirmação')
+                    ->columns(3)
+                    ->columnSpanFull()
+                    ->schema([
+                        TextEntry::make('situacao_email')
+                            ->label('Situação')
+                            ->state(fn (Submission $record): string => SituacaoEmail::doEnvio($record)->rotulo())
+                            ->badge()
+                            ->color(fn (Submission $record): string => SituacaoEmail::doEnvio($record)->cor()),
+                        TextEntry::make('email_sent_at')->label('Enviado em')->dateTime('d/m/Y H:i:s')->placeholder('—'),
+                        TextEntry::make('email_attempts')->label('Tentativas'),
+                        TextEntry::make('email_last_error')
+                            ->label('Último erro')
+                            ->placeholder('—')
+                            ->columnSpanFull()
+                            ->visible(fn (Submission $record): bool => SituacaoEmail::doEnvio($record) === SituacaoEmail::Falhou),
                     ]),
 
                 Section::make('Empresa no momento do envio')
