@@ -22,5 +22,10 @@
                 · <a href="{{ route('fornecedor.empresa.edit') }}" class="underline underline-offset-4">editar</a>
             </p>
         @endif
+
+        <div class="mt-6 flex flex-wrap gap-3">
+            <a href="{{ route('fornecedor.envios.create') }}" class="inline-flex items-center rounded-md bg-zinc-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-zinc-700">Enviar faturamento</a>
+            <a href="{{ route('fornecedor.envios.index') }}" class="inline-flex items-center rounded-md border border-zinc-300 bg-white px-4 py-2.5 text-sm font-semibold text-zinc-800 shadow-sm hover:bg-zinc-50">Meus envios</a>
+        </div>
     </section>
 </x-layouts::app>

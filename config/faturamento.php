@@ -17,6 +17,29 @@ return [
 
     'max_mb_por_pdf' => (int) env('FATURAMENTO_MAX_MB_POR_PDF', 10),
 
+    // Envios confirmados por fornecedor a cada hora (A6).
+    'envios_por_hora' => (int) env('FATURAMENTO_ENVIOS_POR_HORA', 10),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Armazenamento dos PDFs (A5, A8)
+    |--------------------------------------------------------------------------
+    |
+    | Os PDFs vão para `{prefixo}/{ano}/{mes}/{uuid do envio}/{uuid do arquivo}.pdf`,
+    | com o ano e o mês de referência do envio. O bucket é privado; o download
+    | é sempre por URL assinada, com validade curta e `Content-Disposition:
+    | attachment`.
+    |
+    */
+
+    'armazenamento' => [
+        'disco' => env('FATURAMENTO_DISCO', 's3'),
+        'prefixo' => trim((string) env('FATURAMENTO_PREFIXO', 'invoices'), '/'),
+        'minutos_url_download' => (int) env('FATURAMENTO_MINUTOS_URL_DOWNLOAD', 5),
+        // Objetos mais novos que isso não entram na lista de órfãos (envio em andamento).
+        'horas_para_orfao' => (int) env('FATURAMENTO_HORAS_PARA_ORFAO', 24),
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Domínio permitido

@@ -177,6 +177,15 @@ return [
         'attribute-name' => [
             'rule-name' => 'custom-message',
         ],
+
+        // Upload temporário do Livewire (envio de faturamento): o Livewire
+        // valida cada arquivo como "files.N" antes de anexá-lo à NF.
+        'files.*' => [
+            'required' => 'Não foi possível receber o arquivo. Tente de novo.',
+            'uploaded' => 'Não foi possível receber o arquivo. Tente de novo.',
+            'mimes' => 'Envie só arquivos PDF.',
+            'max' => 'Cada PDF pode ter no máximo '.config('faturamento.max_mb_por_pdf', 10).' MB.',
+        ],
     ],
 
     /*

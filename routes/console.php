@@ -22,3 +22,11 @@ Artisan::command('inspire', function () {
 Schedule::command('queue:work --stop-when-empty --max-time=50 --tries=3')
     ->everyMinute()
     ->withoutOverlapping(5);
+
+/*
+| PDFs no bucket que não pertencem a nenhum envio (A5, item 4 do plano de
+| corte). Só lista e registra no log; ninguém apaga nada automaticamente.
+*/
+Schedule::command('faturamento:orfaos')
+    ->dailyAt('04:30')
+    ->withoutOverlapping();
